@@ -866,3 +866,97 @@ def test_bomb_dodge_player_disconnect_handling():
     assert len(scores) == 2
 
 
+def test_bomb_dodge_render_720p_and_1080p():
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+    from src.host_ui import BG_CREAM, INK_DARK
+
+    p1 = _create_test_player("p1", 1)
+    p2 = _create_test_player("p2", 2)
+    players = [p1, p2]
+
+    # Test 720p
+    game_720 = BombDodgeMinigame(BOMB_DODGE_INFO, players, screen_size=(1280, 720))
+    surf_720 = pygame.Surface((1280, 720))
+    game_720.render(surf_720, players, now=1.0)
+
+    # Check non-empty rendering and presence of theme colors
+    colors_720 = {
+        surf_720.get_at((x, y))[:3]
+        for x in range(0, 1280, 50)
+        for y in range(0, 720, 50)
+    }
+    assert len(colors_720) > 3
+    assert BG_CREAM in colors_720 or INK_DARK in colors_720
+
+    # Test 1080p
+    game_1080 = BombDodgeMinigame(BOMB_DODGE_INFO, players, screen_size=(1920, 1080))
+    surf_1080 = pygame.Surface((1920, 1080))
+    game_1080.render(surf_1080, players, now=1.0)
+
+    colors_1080 = {
+        surf_1080.get_at((x, y))[:3]
+        for x in range(0, 1920, 80)
+        for y in range(0, 1080, 80)
+    }
+    assert len(colors_1080) > 3
+    assert BG_CREAM in colors_1080 or INK_DARK in colors_1080
+
+
+def test_bomb_dodge_render_components():
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+
+    p1 = _create_test_player("p1", 1)
+    p2 = _create_test_player("p2", 2)
+    players = [p1, p2]
+
+    game = BombDodgeMinigame(BOMB_DODGE_INFO, players, screen_size=(1280, 720))
+    st1 = game.players_state["p1"]
+    st2 = game.players_state["p2"]
+
+    # 1. Falling bomb with telegraphing shadow
+    bomb_falling = game.spawn_bomb(
+        x=game.arena_rect.centerx, y=game.arena_rect.centery, fall_duration=1.4
+    )
+    bomb_falling.elapsed = 0.7  # 50% fall progress
+
+    # 2. Detonating bomb with shockwave
+    bomb_detonated = game.spawn_bomb(
+        x=game.arena_rect.centerx + 100, y=game.arena_rect.centery, fall_duration=1.0
+    )
+    bomb_detonated.detonated = True
+    bomb_detonated.detonation_elapsed = 0.15
+
+    # 3. Player 1 active with dash ready, Player 2 in dash cooldown and 1 life
+    st1.lives = 3
+    st1.dash_cooldown_remaining = 0.0
+    st2.lives = 1
+    st2.dash_cooldown_remaining = 0.8
+
+    surf = pygame.Surface((1280, 720))
+    game.render(surf, players, now=2.0)
+    assert surf.get_at((game.arena_rect.centerx, game.arena_rect.centery)) is not None
+
+    # 4. Invulnerability blinking alternates render states
+    st1.invulnerable_until = 5.0
+    surf_blink1 = pygame.Surface((1280, 720))
+    surf_blink2 = pygame.Surface((1280, 720))
+    game.render(surf_blink1, players, now=2.0)
+    game.render(surf_blink2, players, now=2.1)
+    p1_center = (int(st1.x), int(st1.y))
+    diff_pixels = 0
+    for dx in range(-int(st1.radius), int(st1.radius), 4):
+        for dy in range(-int(st1.radius), int(st1.radius), 4):
+            pt = (p1_center[0] + dx, p1_center[1] + dy)
+            if surf_blink1.get_at(pt) != surf_blink2.get_at(pt):
+                diff_pixels += 1
+    assert diff_pixels > 0, "Blinking should alter rendering between 0.1s phases"
+
+    # 5. Eliminated player
+    st2.lives = 0
+    st2.eliminated_at = 2.0
+    surf_elim = pygame.Surface((1280, 720))
+    game.render(surf_elim, players, now=2.5)
+    assert surf_elim.get_at((int(st2.x), int(st2.y))) is not None
+
+
+

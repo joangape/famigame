@@ -6,7 +6,20 @@ import random
 import pygame
 
 from src.audio import SoundEngine, get_sound_engine
-from src.host_ui import get_scale_factor
+from src.host_ui import (
+    ACCENT_CORAL,
+    ACCENT_MINT,
+    ACCENT_YELLOW,
+    BG_CREAM,
+    CARD_WHITE,
+    DOT_CREAM,
+    INK_DARK,
+    _draw_shadow_card,
+    _star_points,
+    draw_cute_avatar,
+    get_scale_factor,
+    hex_to_rgb,
+)
 from src.minigames.base import BaseMinigame
 from src.screens import MinigameInfo, PlayerScore
 from src.state import Player
@@ -24,6 +37,40 @@ SPAWN_INTERVAL_END: float = 0.4
 BASE_FALL_DURATION: float = 1.4
 
 _SQRT_HALF = math.sqrt(0.5)
+
+_HEART_RELATIVE_POINTS: list[tuple[float, float]] = []
+for _i in range(28):
+    _t = 2.0 * math.pi * _i / 28
+    _hx = 16.0 * (math.sin(_t) ** 3)
+    _hy = -(13.0 * math.cos(_t) - 5.0 * math.cos(2 * _t) - 2.0 * math.cos(3 * _t) - math.cos(4 * _t))
+    _HEART_RELATIVE_POINTS.append(((_hx / 16.0) * 0.5, (_hy / 17.0) * 0.5 + 0.04))
+
+
+def _draw_heart(
+    surface: pygame.Surface,
+    center: tuple[int, int],
+    size: int,
+    filled: bool = True,
+    fill_color: tuple[int, int, int] = ACCENT_CORAL,
+    border_color: tuple[int, int, int] = INK_DARK,
+    border_width: int = 2,
+) -> None:
+    cx, cy = center
+    s = max(8, size)
+    pts = [(cx + rx * s, cy + ry * s) for rx, ry in _HEART_RELATIVE_POINTS]
+
+    if filled:
+        pygame.draw.polygon(surface, fill_color, pts)
+        if border_width > 0:
+            pygame.draw.polygon(surface, border_color, pts, width=border_width)
+        hl_x = int(cx - s * 0.2)
+        hl_y = int(cy - s * 0.2)
+        hl_r = max(1, int(s * 0.08))
+        pygame.draw.circle(surface, CARD_WHITE, (hl_x, hl_y), hl_r)
+    else:
+        pygame.draw.polygon(surface, DOT_CREAM, pts)
+        if border_width > 0:
+            pygame.draw.polygon(surface, (180, 180, 190), pts, width=border_width)
 
 DIRECTION_VECTORS: dict[str, tuple[float, float]] = {
     "up": (0.0, -1.0),
@@ -99,6 +146,9 @@ class BombDodgeMinigame(BaseMinigame):
         self.bombs: list[Bomb] = []
         self.elapsed: float = 0.0
         self.bomb_spawn_timer: float = 0.0
+        self.shake_trauma: float = 0.0
+        self._shake_t: float = 0.0
+        self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
 
         super().__init__(
             info=info,
@@ -106,6 +156,17 @@ class BombDodgeMinigame(BaseMinigame):
             screen_size=screen_size,
             sound_engine=sound_engine,
         )
+
+    def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
+        if not pygame.font.get_init():
+            pygame.font.init()
+        sz = max(10, size)
+        key = (sz, bold)
+        if key not in self._fonts:
+            font = pygame.font.Font(None, int(sz * 1.35))
+            font.set_bold(bold)
+            self._fonts[key] = font
+        return self._fonts[key]
 
     def init(self, players: list[Player], screen_size: tuple[int, int]) -> None:
         self.players = list(players)
@@ -123,6 +184,8 @@ class BombDodgeMinigame(BaseMinigame):
         self.bomb_spawn_timer = 0.0
         self.bombs = []
         self.players_state = {}
+        self.shake_trauma = 0.0
+        self._shake_t = 0.0
 
         cx = float(self.arena_rect.centerx)
         cy = float(self.arena_rect.centery)
@@ -278,6 +341,11 @@ class BombDodgeMinigame(BaseMinigame):
         self.elapsed += clamped_dt
         scale = get_scale_factor(self.screen_size[0], self.screen_size[1])
 
+        # Decaimiento del trauma del screen shake
+        if self.shake_trauma > 0.0:
+            self.shake_trauma = max(0.0, self.shake_trauma - 1.6 * clamped_dt)
+            self._shake_t += clamped_dt * 30.0
+
         # 1. Actualizar jugadores
         for st in self.players_state.values():
             if st.dash_cooldown_remaining > 0.0:
@@ -310,6 +378,7 @@ class BombDodgeMinigame(BaseMinigame):
                 if bomb.elapsed >= bomb.fall_duration:
                     bomb.detonated = True
                     bomb.detonation_elapsed = 0.0
+                    self.shake_trauma = min(1.0, self.shake_trauma + 0.45)
                     self.sound_engine.play("explosion")
                     for st in self.players_state.values():
                         if st.lives > 0 and st.player.id not in bomb.damage_dealt:
@@ -317,6 +386,7 @@ class BombDodgeMinigame(BaseMinigame):
                             if dist <= bomb.blast_radius:
                                 if self.elapsed >= st.invulnerable_until:
                                     st.lives -= 1
+                                    self.shake_trauma = min(1.0, self.shake_trauma + 0.3)
                                     bomb.damage_dealt.add(st.player.id)
                                     st.invulnerable_until = (
                                         self.elapsed + INVULNERABILITY_DURATION
@@ -393,6 +463,451 @@ class BombDodgeMinigame(BaseMinigame):
         return scores
 
     def render(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
-        """Stub inicial de renderizado. Enriquecido con gráficos neobrutalistas en Task 4."""
+        """Renderizado completo neobrutalista con sombras de telegrafiado, HUD, animaciones y screen shake."""
         if screen is None:
             return
+
+        w, h = screen.get_size()
+        scale = get_scale_factor(w, h)
+
+        # 1. Fondo neobrutalista con trama de puntos
+        screen.fill(BG_CREAM)
+        step = int(36 * scale)
+        dot_r = max(2, int(4 * scale))
+        half_step = step // 2
+        for y in range(half_step, h, step):
+            offset = half_step if ((y // step) % 2 == 1) else 0
+            for x in range(half_step + offset, w, step):
+                pygame.draw.circle(screen, DOT_CREAM, (x, y), dot_r)
+
+        # 2. Desplazamiento por screen shake
+        ox, oy = 0, 0
+        if self.shake_trauma > 0.0:
+            shake = self.shake_trauma * self.shake_trauma
+            max_offset = 12.0 * scale
+            ox = int(max_offset * shake * math.sin(self._shake_t * 1.7))
+            oy = int(max_offset * shake * math.sin(self._shake_t * 2.3))
+
+        # 3. Arena de combate (tarjeta neobrutalista con sombra sólida)
+        arena_rect = self.arena_rect.move(ox, oy)
+        _draw_shadow_card(
+            screen,
+            arena_rect,
+            fill=CARD_WHITE,
+            radius=int(22 * scale),
+            shadow_offset=int(8 * scale),
+            border_width=int(5 * scale),
+        )
+
+        # Cuadrícula interior y borde de advertencia de la arena
+        hazard_inset = int(14 * scale)
+        hazard_rect = arena_rect.inflate(-hazard_inset * 2, -hazard_inset * 2)
+        grid_step = int(44 * scale)
+        for gy in range(hazard_rect.top + grid_step // 2, hazard_rect.bottom, grid_step):
+            for gx in range(hazard_rect.left + grid_step // 2, hazard_rect.right, grid_step):
+                pygame.draw.circle(screen, (244, 238, 226), (gx, gy), max(1, int(2 * scale)))
+
+        pygame.draw.rect(
+            screen,
+            DOT_CREAM,
+            hazard_rect,
+            width=max(2, int(3 * scale)),
+            border_radius=int(14 * scale),
+        )
+
+        # 4. Sombras de telegrafiado en el suelo para bombas en caída
+        for bomb in self.bombs:
+            if not bomb.detonated:
+                fall_dur = max(0.01, bomb.fall_duration)
+                prog = min(1.0, max(0.0, bomb.elapsed / fall_dur))
+                shadow_r = int((10.0 * scale) + (bomb.blast_radius - 10.0 * scale) * prog)
+                bx = int(bomb.target_x + ox)
+                by = int(bomb.target_y + oy)
+
+                shadow_w = shadow_r * 2 + 8
+                shadow_h = int(shadow_r * 1.5) + 8
+                shadow_surf = pygame.Surface((shadow_w, shadow_h), pygame.SRCALPHA)
+
+                alpha = int(70 + 90 * prog)
+                shadow_col = (INK_DARK[0], INK_DARK[1], INK_DARK[2], alpha)
+                ellipse_rect = pygame.Rect(4, 4, shadow_r * 2, int(shadow_r * 1.5))
+                pygame.draw.ellipse(shadow_surf, shadow_col, ellipse_rect)
+
+                if prog > 0.55:
+                    warn_alpha = int(140 + 100 * math.sin(now * 25.0))
+                    warn_col = (ACCENT_CORAL[0], ACCENT_CORAL[1], ACCENT_CORAL[2], warn_alpha)
+                    pygame.draw.ellipse(
+                        shadow_surf,
+                        warn_col,
+                        ellipse_rect,
+                        width=max(2, int(3 * scale)),
+                    )
+                    if prog > 0.75:
+                        warn_font = self._font(int(20 * scale), bold=True)
+                        warn_text = warn_font.render(
+                            "!", True, (ACCENT_CORAL[0], ACCENT_CORAL[1], ACCENT_CORAL[2])
+                        )
+                        warn_text.set_alpha(warn_alpha)
+                        shadow_surf.blit(warn_text, warn_text.get_rect(center=ellipse_rect.center))
+
+                screen.blit(shadow_surf, (bx - shadow_w // 2, by - shadow_h // 2))
+
+        # 5. Avatares de jugadores y etiquetas
+        active_render_players = players if players else self.players
+        for p in active_render_players:
+            st = self.players_state.get(p.id)
+            if not st:
+                continue
+
+            px = int(st.x + ox)
+            py = int(st.y + oy)
+
+            if st.lives <= 0:
+                # Jugador eliminado: avatar grisáceo con cruz roja y etiqueta
+                draw_cute_avatar(
+                    screen,
+                    (px, py),
+                    int(st.radius),
+                    color_hex="#8D99AE",
+                    shape=p.shape,
+                    is_pinging=False,
+                    t=now,
+                )
+                x_sz = int(st.radius * 0.7)
+                pygame.draw.line(
+                    screen,
+                    ACCENT_CORAL,
+                    (px - x_sz, py - x_sz),
+                    (px + x_sz, py + x_sz),
+                    max(2, int(3 * scale)),
+                )
+                pygame.draw.line(
+                    screen,
+                    ACCENT_CORAL,
+                    (px - x_sz, py + x_sz),
+                    (px + x_sz, py - x_sz),
+                    max(2, int(3 * scale)),
+                )
+                tag_font = self._font(int(11 * scale), bold=True)
+                tag_surf = tag_font.render("ELIMINADO", True, INK_DARK)
+                tag_rect = tag_surf.get_rect(centerx=px, top=py + int(st.radius + 4 * scale))
+                _draw_shadow_card(
+                    screen,
+                    tag_rect.inflate(int(8 * scale), int(4 * scale)),
+                    fill=DOT_CREAM,
+                    radius=4,
+                    shadow_offset=1,
+                    border_width=1,
+                )
+                screen.blit(tag_surf, tag_rect)
+                continue
+
+            # Jugador activo: comprobar parpadeo de invulnerabilidad
+            is_invulnerable = now < st.invulnerable_until
+            if is_invulnerable:
+                blink_phase = (int(math.floor(now * 10.0 + 1e-4)) % 2 == 0)
+                if not blink_phase:
+                    # En fase apagada, dibujar silueta tenue para el efecto parpadeo
+                    dim_surf = pygame.Surface(
+                        (int(st.radius * 2 + 4), int(st.radius * 2 + 4)), pygame.SRCALPHA
+                    )
+                    pygame.draw.circle(
+                        dim_surf,
+                        (255, 255, 255, 60),
+                        (int(st.radius + 2), int(st.radius + 2)),
+                        int(st.radius),
+                    )
+                    pygame.draw.circle(
+                        dim_surf,
+                        (INK_DARK[0], INK_DARK[1], INK_DARK[2], 80),
+                        (int(st.radius + 2), int(st.radius + 2)),
+                        int(st.radius),
+                        width=max(1, int(2 * scale)),
+                    )
+                    screen.blit(dim_surf, (px - int(st.radius + 2), py - int(st.radius + 2)))
+                    continue
+
+            # Rebote sutil al caminar
+            bob_y = math.sin(now * 16.0) * (3.0 * scale) if st.input_direction != "none" else 0.0
+            draw_cute_avatar(
+                screen,
+                (px, int(py + bob_y)),
+                int(st.radius),
+                color_hex=p.color,
+                shape=p.shape,
+                is_pinging=False,
+                t=now,
+            )
+
+            # Placa con nombre del jugador sobre la cabeza
+            name_font = self._font(int(12 * scale), bold=True)
+            name_surf = name_font.render(p.name, True, INK_DARK)
+            name_bg = name_surf.get_rect(
+                centerx=px, bottom=int(py + bob_y - st.radius - 4 * scale)
+            )
+            _draw_shadow_card(
+                screen,
+                name_bg.inflate(int(10 * scale), int(4 * scale)),
+                fill=CARD_WHITE,
+                radius=int(6 * scale),
+                shadow_offset=max(1, int(2 * scale)),
+                border_width=max(1, int(2 * scale)),
+            )
+            screen.blit(name_surf, name_bg)
+
+        # 6. Bombas animadas cayendo del cielo (con chispa en la mecha)
+        for bomb in self.bombs:
+            if not bomb.detonated:
+                fall_dur = max(0.01, bomb.fall_duration)
+                prog = min(1.0, max(0.0, bomb.elapsed / fall_dur))
+                drop_h = 360.0 * scale
+                h_offset = drop_h * ((1.0 - prog) ** 2)
+                bx = int(bomb.target_x + ox)
+                by = int(bomb.target_y + oy - h_offset)
+
+                bomb_r = int((20.0 * scale) * (0.85 + 0.25 * prog))
+                pygame.draw.circle(screen, INK_DARK, (bx, by), bomb_r)
+
+                # Brillo especular
+                hl_r = max(2, int(bomb_r * 0.28))
+                pygame.draw.circle(
+                    screen,
+                    CARD_WHITE,
+                    (bx - int(bomb_r * 0.35), by - int(bomb_r * 0.35)),
+                    hl_r,
+                )
+
+                # Cuello metálico
+                neck_w = max(6, int(bomb_r * 0.5))
+                neck_h = max(4, int(bomb_r * 0.25))
+                neck_rect = pygame.Rect(bx - neck_w // 2, by - bomb_r - neck_h + 1, neck_w, neck_h)
+                pygame.draw.rect(screen, (130, 130, 145), neck_rect, border_radius=1)
+                pygame.draw.rect(screen, INK_DARK, neck_rect, width=1, border_radius=1)
+
+                # Mecha curva
+                fuse_start = (bx, neck_rect.top)
+                fuse_mid = (bx + int(10 * scale), neck_rect.top - int(8 * scale))
+                fuse_tip = (bx + int(14 * scale), neck_rect.top - int(14 * scale))
+                pygame.draw.lines(
+                    screen,
+                    (160, 120, 80),
+                    False,
+                    [fuse_start, fuse_mid, fuse_tip],
+                    max(2, int(2 * scale)),
+                )
+
+                # Chispa animada en la punta de la mecha
+                spark_pts = _star_points(
+                    fuse_tip[0],
+                    fuse_tip[1],
+                    max(5, int(9 * scale)),
+                    max(2, int(4 * scale)),
+                    4,
+                )
+                spark_color = ACCENT_YELLOW if (int(now * 30) % 2 == 0) else ACCENT_CORAL
+                pygame.draw.polygon(screen, spark_color, spark_pts)
+                pygame.draw.polygon(screen, INK_DARK, spark_pts, width=1)
+
+        # 7. Onda expansiva y partículas de detonación
+        for bomb in self.bombs:
+            if bomb.detonated and bomb.detonation_elapsed < bomb.explosion_duration:
+                d_prog = min(1.0, max(0.0, bomb.detonation_elapsed / bomb.explosion_duration))
+                bx = int(bomb.target_x + ox)
+                by = int(bomb.target_y + oy)
+
+                cur_r = int(bomb.blast_radius * (0.35 + 0.75 * (d_prog ** 0.5)))
+                surf_size = cur_r * 2 + 20
+                wave_surf = pygame.Surface((surf_size, surf_size), pygame.SRCALPHA)
+                center_pt = (surf_size // 2, surf_size // 2)
+
+                fade = 1.0 - d_prog
+                alpha = int(240 * fade)
+
+                # Anillo exterior
+                ring_col = (ACCENT_CORAL[0], ACCENT_CORAL[1], ACCENT_CORAL[2], alpha)
+                ring_w = max(2, int((6.0 * scale) * fade))
+                pygame.draw.circle(wave_surf, ring_col, center_pt, cur_r, width=ring_w)
+
+                # Núcleo interior ígneo
+                core_r = max(2, int(cur_r * 0.55 * fade))
+                core_col = (ACCENT_YELLOW[0], ACCENT_YELLOW[1], ACCENT_YELLOW[2], int(alpha * 0.8))
+                pygame.draw.circle(wave_surf, core_col, center_pt, core_r)
+
+                # Partículas expansivas
+                num_particles = 8
+                for p_idx in range(num_particles):
+                    ang = 2.0 * math.pi * p_idx / num_particles + d_prog * 0.5
+                    dist = cur_r * (0.8 + 0.2 * ((p_idx % 3) * 0.5))
+                    px_part = center_pt[0] + int(math.cos(ang) * dist)
+                    py_part = center_pt[1] + int(math.sin(ang) * dist)
+                    part_r = max(2, int((5 * scale) * fade))
+                    part_col = CARD_WHITE if (p_idx % 2 == 0) else ACCENT_CORAL
+                    pygame.draw.circle(
+                        wave_surf,
+                        (part_col[0], part_col[1], part_col[2], alpha),
+                        (px_part, py_part),
+                        part_r,
+                    )
+
+                screen.blit(wave_surf, (bx - surf_size // 2, by - surf_size // 2))
+
+        # 8. Barra HUD superior (Temporizador central y tarjetas de estado de jugadores)
+        # Temporizador central
+        remaining = max(0.0, MATCH_DURATION - self.elapsed)
+        timer_str = f"⏱️ {int(math.ceil(remaining))}s"
+        pill_w = int(140 * scale)
+        pill_h = int(46 * scale)
+        pill_rect = pygame.Rect(w // 2 - pill_w // 2, int(16 * scale), pill_w, pill_h)
+        pill_fill = ACCENT_CORAL if remaining <= 10.0 else ACCENT_YELLOW
+        _draw_shadow_card(
+            screen,
+            pill_rect,
+            fill=pill_fill,
+            radius=int(pill_h // 2),
+            shadow_offset=int(4 * scale),
+            border_width=int(3 * scale),
+        )
+        timer_font = self._font(int(22 * scale), bold=True)
+        timer_surf = timer_font.render(timer_str, True, INK_DARK)
+        screen.blit(timer_surf, timer_surf.get_rect(center=pill_rect.center))
+
+        # Tarjetas de estado de jugadores
+        hud_players = self.players if self.players else list(self.players_state.values())
+        if hud_players:
+            card_w = int(210 * scale)
+            card_h = int(58 * scale)
+            card_y = int(10 * scale)
+            card_spacing = int(14 * scale)
+
+            n_p = len(self.players)
+            left_players = self.players[: (n_p + 1) // 2]
+            right_players = self.players[(n_p + 1) // 2 :]
+
+            player_rects: dict[str, pygame.Rect] = {}
+            for idx, p in enumerate(left_players):
+                cx_pos = int(20 * scale) + idx * (card_w + card_spacing)
+                player_rects[p.id] = pygame.Rect(cx_pos, card_y, card_w, card_h)
+
+            for idx, p in enumerate(right_players):
+                cx_pos = (
+                    w
+                    - int(20 * scale)
+                    - (len(right_players) - idx) * card_w
+                    - (len(right_players) - 1 - idx) * card_spacing
+                )
+                player_rects[p.id] = pygame.Rect(cx_pos, card_y, card_w, card_h)
+
+            for p in self.players:
+                c_rect = player_rects.get(p.id)
+                if not c_rect:
+                    continue
+                st = self.players_state.get(p.id)
+                is_eliminated = st is None or st.lives <= 0
+                card_fill = (245, 245, 248) if is_eliminated else CARD_WHITE
+
+                _draw_shadow_card(
+                    screen,
+                    c_rect,
+                    fill=card_fill,
+                    radius=int(14 * scale),
+                    shadow_offset=max(2, int(3 * scale)),
+                    border_width=max(2, int(3 * scale)),
+                )
+
+                # Icono de avatar mini
+                avatar_cx = c_rect.x + int(24 * scale)
+                avatar_cy = c_rect.centery
+                draw_cute_avatar(
+                    screen,
+                    (avatar_cx, avatar_cy),
+                    int(15 * scale),
+                    color_hex=p.color if not is_eliminated else "#8D99AE",
+                    shape=p.shape,
+                    is_pinging=False,
+                    t=now,
+                )
+
+                # Nombre
+                p_name = p.name if len(p.name) <= 9 else (p.name[:8] + "…")
+                name_f = self._font(int(14 * scale), bold=True)
+                name_col = (140, 140, 150) if is_eliminated else INK_DARK
+                name_s = name_f.render(p_name, True, name_col)
+                screen.blit(name_s, (c_rect.x + int(46 * scale), c_rect.y + int(8 * scale)))
+
+                # 3 Corazones de vida
+                lives = st.lives if st else 0
+                heart_y = c_rect.y + int(38 * scale)
+                for h_idx in range(INITIAL_LIVES):
+                    hx = c_rect.x + int(54 * scale) + h_idx * int(18 * scale)
+                    _draw_heart(
+                        screen,
+                        (hx, heart_y),
+                        size=int(14 * scale),
+                        filled=(h_idx < lives),
+                        border_width=max(1, int(2 * scale)),
+                    )
+
+                # Indicador / Medidor de recarga de Dash
+                gauge_w = int(58 * scale)
+                gauge_h = int(24 * scale)
+                gauge_rect = pygame.Rect(
+                    c_rect.right - gauge_w - int(8 * scale),
+                    c_rect.centery - gauge_h // 2,
+                    gauge_w,
+                    gauge_h,
+                )
+
+                if is_eliminated:
+                    pygame.draw.rect(
+                        screen, (220, 220, 225), gauge_rect, border_radius=int(gauge_h // 2)
+                    )
+                    pygame.draw.rect(
+                        screen,
+                        (150, 150, 160),
+                        gauge_rect,
+                        width=1,
+                        border_radius=int(gauge_h // 2),
+                    )
+                    lbl = self._font(int(10 * scale), bold=True).render(
+                        "OUT", True, (120, 120, 130)
+                    )
+                    screen.blit(lbl, lbl.get_rect(center=gauge_rect.center))
+                elif st and st.dash_cooldown_remaining <= 0.0:
+                    pygame.draw.rect(
+                        screen, ACCENT_MINT, gauge_rect, border_radius=int(gauge_h // 2)
+                    )
+                    pygame.draw.rect(
+                        screen,
+                        INK_DARK,
+                        gauge_rect,
+                        width=max(1, int(2 * scale)),
+                        border_radius=int(gauge_h // 2),
+                    )
+                    lbl = self._font(int(10 * scale), bold=True).render("DASH!", True, INK_DARK)
+                    screen.blit(lbl, lbl.get_rect(center=gauge_rect.center))
+                elif st:
+                    cd_ratio = max(
+                        0.0, min(1.0, 1.0 - (st.dash_cooldown_remaining / DASH_COOLDOWN))
+                    )
+                    pygame.draw.rect(
+                        screen, DOT_CREAM, gauge_rect, border_radius=int(gauge_h // 2)
+                    )
+                    fill_w = int(gauge_w * cd_ratio)
+                    if fill_w > 0:
+                        fill_subrect = pygame.Rect(gauge_rect.x, gauge_rect.y, fill_w, gauge_h)
+                        pygame.draw.rect(
+                            screen,
+                            ACCENT_YELLOW,
+                            fill_subrect,
+                            border_radius=int(gauge_h // 2),
+                        )
+                    pygame.draw.rect(
+                        screen,
+                        INK_DARK,
+                        gauge_rect,
+                        width=max(1, int(2 * scale)),
+                        border_radius=int(gauge_h // 2),
+                    )
+                    cd_text = f"{st.dash_cooldown_remaining:.1f}s"
+                    lbl = self._font(int(10 * scale), bold=True).render(cd_text, True, INK_DARK)
+                    screen.blit(lbl, lbl.get_rect(center=gauge_rect.center))
