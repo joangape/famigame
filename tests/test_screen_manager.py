@@ -71,12 +71,12 @@ def test_update_lobby_auto_transitions_to_intro_when_launching():
     manager.update(now=100.3)
     assert manager.state == ScreenState.LOBBY
 
-    # After 0.5s -> transitions to INTRO with default demo minigame
+    # After 0.5s -> transitions to INTRO with default minigame
     manager.update(now=100.6)
     assert manager.state == ScreenState.INTRO
     assert manager.current_minigame is not None
-    assert manager.current_minigame.id == "demo"
-    assert manager.current_minigame.title == "¡MINIJUEGO DEMO!"
+    assert manager.current_minigame.id in ("demo", "bomb_dodge")
+    assert manager.current_minigame.title in ("¡MINIJUEGO DEMO!", "¡Esquiva la Bomba!")
 
 
 def test_update_progresses_intro_to_countdown_after_duration():
@@ -155,6 +155,7 @@ def test_captain_a_on_results_advances_to_next_or_lobby():
     scores = [PlayerScore(capitan, 100, 100), PlayerScore(p2, 50, 50)]
 
     # Case A: is_final=False and no next minigame queued -> resets to LOBBY
+    manager.next_minigame = None
     manager.finish_minigame(scores, is_final=False)
     assert manager.state == ScreenState.RESULTS
     res = manager.handle_input(capitan, "press", button="a")
@@ -268,3 +269,54 @@ def test_render_all_screens_720p_and_1080p():
         # PODIUM
         manager.show_podium(scores)
         manager.render(surf, players, now + 10.0)
+
+
+def test_host_ui_reexports_minigames():
+    from src.host_ui import (
+        BOMB_DODGE_INFO,
+        BaseMinigame,
+        BombDodgeMinigame,
+        MinigameManager,
+    )
+
+    assert issubclass(BombDodgeMinigame, BaseMinigame)
+    assert BOMB_DODGE_INFO.id == "bomb_dodge"
+    manager = MinigameManager()
+    assert manager is not None
+
+
+def test_handle_player_event_leave_invokes_disconnect_player():
+    from unittest.mock import MagicMock
+    from src.host_ui import BOMB_DODGE_INFO
+
+    manager = HostScreenManager("http://127.0.0.1:8080")
+    p1 = Player("p1", 1, "P1", PLAYER_COLORS[0], PLAYER_SHAPES[0], 0.0, 0.0)
+    p2 = Player("p2", 2, "P2", PLAYER_COLORS[1], PLAYER_SHAPES[1], 0.0, 0.0)
+
+    # 1. Verification with mock active_game
+    mock_game = MagicMock()
+    mock_game.is_finished.return_value = False
+    manager.active_game = mock_game
+    manager.state = ScreenState.GAME
+
+    manager.handle_player_event("leave", p2)
+    mock_game.disconnect_player.assert_called_once_with("p2")
+
+    # Non-leave events do not trigger disconnect_player
+    mock_game.disconnect_player.reset_mock()
+    manager.handle_player_event("join", p2)
+    manager.handle_player_event("ping", p2)
+    mock_game.disconnect_player.assert_not_called()
+
+    # 2. End-to-end integration with live BombDodgeMinigame instance
+    manager.reset_to_lobby()
+    manager.start_minigame(BOMB_DODGE_INFO, now=10.0)
+    manager.start_countdown(now=13.0)
+    manager.start_game(now=16.0, players=[p1, p2])
+    assert manager.active_game is not None
+    assert manager.active_game.players_state["p2"].lives == 3
+
+    manager.handle_player_event("leave", p2)
+    assert manager.active_game.players_state["p2"].lives == 0
+    assert manager.active_game.is_finished() is True
+

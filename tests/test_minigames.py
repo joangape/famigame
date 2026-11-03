@@ -20,7 +20,9 @@ from src.screens import MinigameInfo, PlayerScore
 from src.state import Player
 
 
-def _create_test_player(player_id: str = "p1", number: int = 1) -> Player:
+def _create_test_player(
+    player_id: str = "p1", number: int = 1, is_capitan: bool = False
+) -> Player:
     return Player(
         id=player_id,
         number=number,
@@ -29,6 +31,7 @@ def _create_test_player(player_id: str = "p1", number: int = 1) -> Player:
         shape="circle",
         connected_at=100.0,
         last_ping_at=100.0,
+        is_capitan=is_capitan,
     )
 
 
@@ -957,6 +960,521 @@ def test_bomb_dodge_render_components():
     surf_elim = pygame.Surface((1280, 720))
     game.render(surf_elim, players, now=2.5)
     assert surf_elim.get_at((int(st2.x), int(st2.y))) is not None
+
+
+def test_host_screen_manager_bomb_dodge_full_lifecycle():
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+    from src.screen_manager import HostScreenManager, ScreenState
+
+    p1 = _create_test_player("p1", 1, is_capitan=True)
+    p2 = _create_test_player("p2", 2, is_capitan=False)
+    players = [p1, p2]
+
+    manager = HostScreenManager("http://127.0.0.1:8080")
+    # Verify default next_minigame is BOMB_DODGE_INFO
+    assert manager.next_minigame == BOMB_DODGE_INFO
+    assert manager.state == ScreenState.LOBBY
+
+    screen = pygame.Surface((1280, 720))
+    manager.render(screen, players, now=10.0)
+
+    # Captain presses A in LOBBY to launch game
+    launched = manager.handle_input(p1, "press", button="a")
+    assert launched is True
+    assert manager.lobby_renderer.is_launching is True
+    manager.lobby_renderer.launch_started_at = 10.0
+
+    # Advance past 0.5s lobby launch delay -> transitions to INTRO
+    manager.update(now=10.6)
+    assert manager.state == ScreenState.INTRO
+    assert manager.current_minigame == BOMB_DODGE_INFO
+
+    # Captain presses A to skip INTRO -> transitions to COUNTDOWN
+    skipped = manager.handle_input(p1, "press", button="a")
+    assert skipped is True
+    assert manager.state == ScreenState.COUNTDOWN
+
+    # Advance past countdown duration (3.0s + 0.5s "¡YA!") -> transitions to GAME
+    manager.update(now=10.6 + 3.6)
+    assert manager.state == ScreenState.GAME
+
+    # In GAME state, verify active_game is instantiated as BombDodgeMinigame
+    assert manager.active_game is not None
+    assert isinstance(manager.active_game, BombDodgeMinigame)
+    active_game = manager.active_game
+
+    st1 = active_game.players_state["p1"]
+    init_x, init_y = st1.x, st1.y
+
+    # Inputs routed to active_game: direction_change and button a
+    dir_handled = manager.handle_input(p1, "direction_change", direction="right")
+    assert dir_handled is True
+    assert st1.input_direction == "right"
+
+    # update(now) advances active_game with clamped dt
+    manager.update(now=14.3)
+    assert st1.x > init_x
+
+    dash_handled = manager.handle_input(p1, "press", button="a")
+    assert dash_handled is True
+    assert st1.dash_cooldown_remaining > 0.0
+
+    # Render delegates to active_game without error
+    manager.render(screen, players, now=14.4)
+
+    # When active_game is finished, update(now) records scores and transitions to RESULTS
+    active_game.players_state["p2"].lives = 0
+    active_game.players_state["p2"].eliminated_at = 14.4
+    assert active_game.is_finished() is True
+
+    manager.update(now=14.5)
+    assert manager.state == ScreenState.RESULTS
+    assert len(manager.scores) == 2
+    assert manager.scores[0].player.id == "p1"
+    assert manager.scores[0].total_score > 0
+
+    # In RESULTS: captain pressing [A] advances to next game or PODIUM if final
+    next_info = MinigameInfo("test_g2", "Game 2", "Sub", "Inst", "Ctrl")
+    manager.next_minigame = next_info
+    next_handled = manager.handle_input(p1, "press", button="a")
+    assert next_handled is True
+    assert manager.state == ScreenState.INTRO
+    assert manager.current_minigame == next_info
+
+    # Test final round advancement to PODIUM
+    manager.finish_minigame(manager.scores, is_final=True)
+    assert manager.state == ScreenState.RESULTS
+    assert manager.is_final_round is True
+    podium_handled = manager.handle_input(p1, "press", button="a")
+    assert podium_handled is True
+    assert manager.state == ScreenState.PODIUM
+
+
+# ==============================================================================
+# Task 6: Review Focus Edge Cases & End-to-End Test Suite
+# ==============================================================================
+
+
+def test_player_disconnect_during_minigame():
+    """
+    Review Focus Edge Case 1: Player disconnects mid-match.
+    Verifies that player disconnection or leave events during an active match:
+    1. Do not raise KeyError in minigame, screen manager or renderer.
+    2. Correctly updates player status (lives=0, marked eliminated).
+    3. Prevents inputs from the disconnected player.
+    4. Automatically ends the match when <= 1 survivor remains.
+    5. Cleanly transitions HostScreenManager to RESULTS state with valid rankings.
+    """
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+    from src.screen_manager import HostScreenManager, ScreenState
+
+    p1 = _create_test_player("p1", 1, is_capitan=True)
+    p2 = _create_test_player("p2", 2, is_capitan=False)
+    p3 = _create_test_player("p3", 3, is_capitan=False)
+    players = [p1, p2, p3]
+
+    manager = HostScreenManager("http://127.0.0.1:8080")
+    screen = pygame.Surface((1280, 720))
+
+    # Fast forward into GAME state
+    manager.start_minigame(BOMB_DODGE_INFO, now=10.0)
+    manager.start_countdown(now=10.0)
+    manager.start_game(now=14.0)
+    manager.render(screen, players, now=14.0)
+
+    assert manager.state == ScreenState.GAME
+    assert isinstance(manager.active_game, BombDodgeMinigame)
+    active_game = manager.active_game
+
+    # Verify all 3 players active
+    assert len(active_game.players_state) == 3
+    for p in players:
+        assert active_game.players_state[p.id].lives == 3
+    assert active_game.is_finished() is False
+
+    # 1. Player 3 disconnects mid-game (event_type="leave")
+    manager.handle_player_event("leave", p3)
+
+    # State checks for p3
+    st3 = active_game.players_state["p3"]
+    assert st3.lives == 0
+    assert st3.eliminated_at is not None
+    assert st3.input_direction == "none"
+
+    # Input from disconnected p3 is rejected
+    assert active_game.handle_input(p3, "direction", direction="right") is False
+    assert active_game.handle_input(p3, "press", button="a") is False
+    assert manager.handle_input(p3, "press", button="a") is False
+
+    # 2 survivors left (p1, p2): game should still be active
+    assert active_game.is_finished() is False
+    assert manager.state == ScreenState.GAME
+
+    # Render with remaining connected players [p1, p2] - no KeyError
+    manager.render(screen, [p1, p2], now=14.5)
+    manager.update(now=14.6)
+    assert manager.state == ScreenState.GAME
+
+    # 2. Player 2 disconnects - now only 1 survivor remains (p1)
+    manager.handle_player_event("leave", p2)
+
+    # Game should automatically finish because <= 1 survivor remains
+    assert active_game.is_finished() is True
+    manager.update(now=14.7)
+    assert manager.state == ScreenState.RESULTS
+
+    # Standings verification: p1 is 1st place, p2 is 2nd, p3 is 3rd
+    assert len(manager.scores) == 3
+    assert manager.scores[0].player == p1
+    assert manager.scores[0].rank == 1
+    assert manager.scores[0].total_score > manager.scores[1].total_score
+
+    assert manager.scores[1].player == p2
+    assert manager.scores[1].rank == 2
+
+    assert manager.scores[2].player == p3
+    assert manager.scores[2].rank == 3
+
+    # Disconnecting an unknown or already disconnected player is a safe no-op
+    p_ghost = _create_test_player("p_ghost", 99)
+    manager.handle_player_event("leave", p_ghost)
+    manager.disconnect_player("p_ghost")
+    manager.disconnect_player("p3")
+
+
+def test_simultaneous_wipeout_draw_handling():
+    """
+    Review Focus Edge Case 2: Simultaneous wipeout / draw.
+    Verifies that if multiple players are eliminated in the exact same frame:
+    1. Rankings do not crash or raise division by zero.
+    2. Players eliminated simultaneously receive equal (tied) ranks and identical points.
+    3. Cumulative score calculation and Olympic ranking (e.g. 1, 1, 3, 4) operate correctly.
+    4. Handles 2-player, 3-player, and full 4-player simultaneous wipeouts cleanly.
+    """
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+    from src.minigames.manager import MinigameManager
+
+    # Scenario A: 2-player match simultaneous wipeout by single explosion
+    p1 = _create_test_player("p1", 1)
+    p2 = _create_test_player("p2", 2)
+    game2 = BombDodgeMinigame(BOMB_DODGE_INFO, [p1, p2], screen_size=(1280, 720))
+
+    # Both players at 1 life, placed at same coordinate
+    game2.players_state["p1"].lives = 1
+    game2.players_state["p2"].lives = 1
+    game2.players_state["p1"].x = 640.0
+    game2.players_state["p1"].y = 400.0
+    game2.players_state["p2"].x = 640.0
+    game2.players_state["p2"].y = 400.0
+
+    # Spawn bomb directly on top of both players
+    bomb = game2.spawn_bomb(x=640.0, y=400.0, fall_duration=0.05, blast_radius=100.0)
+    game2.update(0.05)
+
+    assert bomb.detonated is True
+    assert game2.players_state["p1"].lives == 0
+    assert game2.players_state["p2"].lives == 0
+    assert game2.players_state["p1"].eliminated_at == game2.players_state["p2"].eliminated_at
+    assert game2.is_finished() is True
+
+    scores2 = game2.get_scores()
+    assert len(scores2) == 2
+    assert scores2[0].rank == 1
+    assert scores2[1].rank == 1
+    assert scores2[0].round_score == scores2[1].round_score
+    assert scores2[0].round_score == 100  # Base 100 for 1st place
+
+    # Verify cumulative standings with ties
+    mgr = MinigameManager()
+    standings2 = mgr.record_round_scores(scores2)
+    assert standings2[0].rank == 1
+    assert standings2[1].rank == 1
+    assert standings2[0].total_score == 100
+    assert standings2[1].total_score == 100
+
+    # Scenario B: 4-player match with a 2-way tie for 1st place
+    p3 = _create_test_player("p3", 3)
+    p4 = _create_test_player("p4", 4)
+    game4 = BombDodgeMinigame(BOMB_DODGE_INFO, [p1, p2, p3, p4], screen_size=(1280, 720))
+
+    # P4 eliminated at t=5.0s, P3 eliminated at t=10.0s
+    game4.players_state["p4"].lives = 0
+    game4.players_state["p4"].eliminated_at = 5.0
+    game4.players_state["p3"].lives = 0
+    game4.players_state["p3"].eliminated_at = 10.0
+
+    # P1 and P2 eliminated simultaneously at t=25.0s
+    game4.players_state["p1"].lives = 0
+    game4.players_state["p1"].eliminated_at = 25.0
+    game4.players_state["p2"].lives = 0
+    game4.players_state["p2"].eliminated_at = 25.0
+
+    assert game4.is_finished() is True
+    scores4 = game4.get_scores()
+    assert len(scores4) == 4
+
+    # P1 & P2 tied for 1st (rank 1, 100 pts)
+    top_two = [scores4[0], scores4[1]]
+    assert {s.player.id for s in top_two} == {"p1", "p2"}
+    assert top_two[0].rank == 1
+    assert top_two[1].rank == 1
+    assert top_two[0].round_score == 100
+    assert top_two[1].round_score == 100
+
+    # P3 is 3rd place (rank 3, 40 pts)
+    assert scores4[2].player == p3
+    assert scores4[2].rank == 3
+    assert scores4[2].round_score == 40
+
+    # P4 is 4th place (rank 4, 20 pts)
+    assert scores4[3].player == p4
+    assert scores4[3].rank == 4
+    assert scores4[3].round_score == 20
+
+    # Scenario C: 4-way simultaneous wipeout (all players wiped out in frame 1)
+    game_all = BombDodgeMinigame(BOMB_DODGE_INFO, [p1, p2, p3, p4], screen_size=(1280, 720))
+    for p in [p1, p2, p3, p4]:
+        game_all.players_state[p.id].lives = 0
+        game_all.players_state[p.id].eliminated_at = 0.05
+
+    assert game_all.is_finished() is True
+    scores_all = game_all.get_scores()
+    assert len(scores_all) == 4
+    for s in scores_all:
+        assert s.rank == 1
+        assert s.round_score == 100
+
+
+def test_rapid_input_and_dash_spamming():
+    """
+    Review Focus Edge Case 3: Controller D-pad & Dash spamming.
+    Verifies:
+    1. Rapid alternating D-pad switches (100+ inputs/s) do not crash or tunnel player.
+    2. Repeated button [A] mash during 1.5s dash cooldown does not bypass cooldown,
+       does not re-trigger sound or velocity impulse, and cooldown ticks down smoothly.
+    3. Dashing directly into arena perimeter clamps player position cleanly at wall
+       and never tunnels outside arena rectangle boundaries.
+    """
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+
+    p1 = _create_test_player("p1", 1)
+    sound_calls = []
+    engine = SoundEngine(auto_init=False)
+    engine.play = lambda name: sound_calls.append(name)
+
+    game = BombDodgeMinigame(
+        BOMB_DODGE_INFO, [p1], screen_size=(1280, 720), sound_engine=engine
+    )
+    st = game.players_state["p1"]
+    arena = game.arena_rect
+
+    # 1. Rapid D-pad directional spamming
+    directions = ["up", "down", "left", "right", "up_left", "down_right", "up_right", "down_left", "none"]
+    for i in range(120):
+        d = directions[i % len(directions)]
+        game.handle_input(p1, "direction_change", direction=d)
+        game.update(0.01)
+        # Verify clamped strictly inside arena
+        assert arena.left + st.radius <= st.x <= arena.right - st.radius
+        assert arena.top + st.radius <= st.y <= arena.bottom - st.radius
+
+    # 2. Dash cooldown spamming
+    st.x = float(arena.centerx)
+    st.y = float(arena.centery)
+    st.dash_cooldown_remaining = 0.0
+    sound_calls.clear()
+
+    # First dash succeeds
+    dash_ok = game.handle_input(p1, "press", button="a")
+    assert dash_ok is True
+    assert "jump" in sound_calls
+    assert st.dash_cooldown_remaining == pytest.approx(1.5)
+
+    # Spam button [A] 50 times over the next 1.0s (within 1.5s cooldown)
+    sound_calls.clear()
+    for _ in range(50):
+        res = game.handle_input(p1, "press", button="a")
+        assert res is False
+        game.update(0.02)
+
+    # No additional jump sounds were triggered during cooldown
+    assert "jump" not in sound_calls
+    # Cooldown decremented by 50 * 0.02 = 1.0s -> remaining ~ 0.5s
+    assert 0.45 <= st.dash_cooldown_remaining <= 0.55
+
+    # Advance remaining 0.55s
+    for _ in range(11):
+        game.update(0.05)
+    assert st.dash_cooldown_remaining == 0.0
+
+    # Dash can now trigger successfully again
+    assert game.handle_input(p1, "press", button="a") is True
+    assert "jump" in sound_calls
+    assert st.dash_cooldown_remaining == pytest.approx(1.5)
+
+    # 3. Dash collision with perimeter walls (tunneling prevention)
+    st.dash_cooldown_remaining = 0.0
+    # Place right next to right wall (5px gap)
+    st.x = arena.right - st.radius - 5.0
+    st.y = float(arena.centery)
+    game.handle_input(p1, "direction_change", direction="right")
+
+    # Dash towards the wall (impulse is 110px, exceeds 5px gap)
+    game.handle_input(p1, "press", button="a")
+    # Must be clamped right at the inner edge, not tunneled through
+    assert st.x == pytest.approx(arena.right - st.radius, abs=1e-3)
+    assert st.x < arena.right
+
+    # Dash into top-right corner
+    st.dash_cooldown_remaining = 0.0
+    st.y = arena.top + st.radius + 5.0
+    game.handle_input(p1, "direction_change", direction="up_right")
+    game.handle_input(p1, "press", button="a")
+    assert st.x == pytest.approx(arena.right - st.radius, abs=1e-3)
+    assert st.y == pytest.approx(arena.top + st.radius, abs=1e-3)
+
+
+def test_resolution_scaling_extremes():
+    """
+    Review Focus Edge Case 4: Resolution resilience & extreme aspect ratios.
+    Verifies rendering and positioning across:
+    - 960x540 (minimum supported resolution)
+    - 1280x720 (720p base resolution)
+    - 1920x1080 (1080p FHD resolution)
+    - 3840x2160 (4K UHD resolution)
+    - 2560x1080 (21:9 ultrawide)
+    - 1024x768 (4:3 aspect ratio)
+    Ensures:
+    1. Arena bounds and player coordinates remain positive and inside screen.
+    2. HUD components and player status cards fit without crashing.
+    3. Render pass executes without exceptions and draws visible pixels.
+    """
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+
+    resolutions = [
+        (960, 540),
+        (1280, 720),
+        (1920, 1080),
+        (3840, 2160),
+        (2560, 1080),
+        (1024, 768),
+    ]
+
+    p1 = _create_test_player("p1", 1)
+    p2 = _create_test_player("p2", 2)
+    p3 = _create_test_player("p3", 3)
+    p4 = _create_test_player("p4", 4)
+    players = [p1, p2, p3, p4]
+
+    for w, h in resolutions:
+        game = BombDodgeMinigame(BOMB_DODGE_INFO, players, screen_size=(w, h))
+        arena = game.arena_rect
+
+        # 1. Bounds check
+        assert arena.left > 0, f"Arena left {arena.left} <= 0 at {w}x{h}"
+        assert arena.top > 0, f"Arena top {arena.top} <= 0 at {w}x{h}"
+        assert arena.right < w, f"Arena right {arena.right} >= {w} at {w}x{h}"
+        assert arena.bottom < h, f"Arena bottom {arena.bottom} >= {h} at {w}x{h}"
+        assert arena.width > 200
+        assert arena.height > 150
+
+        # 2. Player positions inside arena
+        for p in players:
+            st = game.players_state[p.id]
+            assert arena.left + st.radius <= st.x <= arena.right - st.radius
+            assert arena.top + st.radius <= st.y <= arena.bottom - st.radius
+
+        # 3. Surface rendering
+        surface = pygame.Surface((w, h))
+        game.render(surface, players, now=1.0)
+
+        # 4. Active bomb rendering at boundary and center
+        b_center = game.spawn_bomb(x=arena.centerx, y=arena.centery, fall_duration=1.0)
+        b_center.elapsed = 0.5
+        b_detonated = game.spawn_bomb(x=arena.left + 50, y=arena.top + 50, fall_duration=0.5)
+        b_detonated.detonated = True
+        b_detonated.detonation_elapsed = 0.1
+
+        game.render(surface, players, now=1.5)
+
+        # Check sample pixels to confirm non-empty render
+        sample_colors = {
+            surface.get_at((int(w * 0.1), int(h * 0.1)))[:3],
+            surface.get_at((int(w * 0.5), int(h * 0.5)))[:3],
+            surface.get_at((int(w * 0.9), int(h * 0.9)))[:3],
+        }
+        assert len(sample_colors) >= 2
+
+
+def test_lag_spike_dt_clamping():
+    """
+    Review Focus Edge Case 5: Frame rate delta spikes / lag spike.
+    Verifies:
+    1. A sudden lag spike (dt=1.0s or dt=5.0s, e.g. OS sleep, window freeze)
+       is clamped to maximum 0.05s per step in both BombDodgeMinigame and HostScreenManager.
+    2. Players do not teleport through walls or cross the screen in one frame.
+    3. Bombs do not instantly detonate or skip their telegraphing phase.
+    4. Negative or zero dt values are handled safely without physics regression.
+    """
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO, BASE_MOVE_SPEED
+    from src.screen_manager import HostScreenManager
+
+    p1 = _create_test_player("p1", 1)
+    p2 = _create_test_player("p2", 2)
+    game = BombDodgeMinigame(BOMB_DODGE_INFO, [p1, p2], screen_size=(1280, 720))
+    st1 = game.players_state["p1"]
+    initial_x = st1.x
+    initial_y = st1.y
+
+    # Move right
+    game.handle_input(p1, "direction_change", direction="right")
+
+    # Simulate sudden 5-second OS sleep / lag spike: update(5.0)
+    game.update(5.0)
+
+    # dt should have been clamped to 0.05s
+    # Max displacement: BASE_MOVE_SPEED (260) * 0.05s = 13.0 pixels
+    dx = st1.x - initial_x
+    assert dx == pytest.approx(BASE_MOVE_SPEED * 0.05, abs=0.5)
+    assert dx < 20.0, f"Player jumped {dx}px in a single frame during lag spike!"
+    assert st1.y == pytest.approx(initial_y)
+
+    # game.elapsed should have advanced by only 0.05s, not 5.0s
+    assert game.elapsed == pytest.approx(0.05)
+
+    # Bomb telegraphing integrity under lag spike
+    bomb = game.spawn_bomb(x=st1.x, y=st1.y, fall_duration=1.4)
+    # Simulate another 10.0s freeze
+    game.update(10.0)
+    # Bomb elapsed should be 0.05s, NOT detonated prematurely!
+    assert bomb.elapsed == pytest.approx(0.05)
+    assert not bomb.detonated
+    assert st1.lives == 3
+
+    # Negative and zero dt safety
+    prev_elapsed = game.elapsed
+    prev_x = st1.x
+    game.update(-3.0)
+    assert game.elapsed == pytest.approx(prev_elapsed)
+    assert st1.x == pytest.approx(prev_x)
+
+    game.update(0.0)
+    assert game.elapsed == pytest.approx(prev_elapsed)
+
+    # Test HostScreenManager dt clamping during lag spike
+    manager = HostScreenManager("http://127.0.0.1:8080")
+    manager.start_minigame(BOMB_DODGE_INFO, now=10.0)
+    manager.start_countdown(now=10.0)
+    manager.start_game(now=14.0)
+
+    active_game = manager.active_game
+    assert active_game is not None
+    # Simulate 2.0s frame jump in HostScreenManager
+    manager.update(now=16.0)
+    # HostScreenManager clamped dt to 0.05s
+    assert active_game.elapsed == pytest.approx(0.05)
+
+
 
 
 

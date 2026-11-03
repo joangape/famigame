@@ -832,13 +832,43 @@ class LobbyRenderer:
 
 
 # Re-exports for screen management and minigame transitions
-from src.screens import (
-    CountdownRenderer,
-    IntroRenderer,
-    LeaderboardRenderer,
-    MinigameInfo,
-    PlayerScore,
-    PodiumRenderer,
-)
-from src.screen_manager import HostScreenManager, ScreenState
+_REEXPORT_SCREENS = {
+    "CountdownRenderer",
+    "IntroRenderer",
+    "LeaderboardRenderer",
+    "MinigameInfo",
+    "PlayerScore",
+    "PodiumRenderer",
+}
+
+_REEXPORT_SCREEN_MANAGER = {
+    "HostScreenManager",
+    "ScreenState",
+}
+
+_REEXPORT_MINIGAMES = {
+    "BaseMinigame",
+    "MinigameManager",
+    "BombDodgeMinigame",
+    "BOMB_DODGE_INFO",
+}
+
+
+def __getattr__(name: str):
+    if name in _REEXPORT_SCREENS:
+        import src.screens as _screens
+        val = getattr(_screens, name)
+        globals()[name] = val
+        return val
+    if name in _REEXPORT_SCREEN_MANAGER:
+        import src.screen_manager as _sm
+        val = getattr(_sm, name)
+        globals()[name] = val
+        return val
+    if name in _REEXPORT_MINIGAMES:
+        import src.minigames as _mg
+        val = getattr(_mg, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

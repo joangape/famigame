@@ -236,8 +236,12 @@ class BombDodgeMinigame(BaseMinigame):
         max_y = self.arena_rect.bottom - st.radius
         if max_x >= min_x:
             st.x = max(min_x, min(max_x, st.x))
+        else:
+            st.x = float(self.arena_rect.centerx)
         if max_y >= min_y:
             st.y = max(min_y, min(max_y, st.y))
+        else:
+            st.y = float(self.arena_rect.centery)
 
     def handle_input(
         self,
@@ -772,16 +776,15 @@ class BombDodgeMinigame(BaseMinigame):
         screen.blit(timer_surf, timer_surf.get_rect(center=pill_rect.center))
 
         # Tarjetas de estado de jugadores
-        hud_players = self.players if self.players else list(self.players_state.values())
-        if hud_players:
+        if active_render_players:
             card_w = int(210 * scale)
             card_h = int(58 * scale)
             card_y = int(10 * scale)
             card_spacing = int(14 * scale)
 
-            n_p = len(self.players)
-            left_players = self.players[: (n_p + 1) // 2]
-            right_players = self.players[(n_p + 1) // 2 :]
+            n_p = len(active_render_players)
+            left_players = active_render_players[: (n_p + 1) // 2]
+            right_players = active_render_players[(n_p + 1) // 2 :]
 
             player_rects: dict[str, pygame.Rect] = {}
             for idx, p in enumerate(left_players):
@@ -797,7 +800,7 @@ class BombDodgeMinigame(BaseMinigame):
                 )
                 player_rects[p.id] = pygame.Rect(cx_pos, card_y, card_w, card_h)
 
-            for p in self.players:
+            for p in active_render_players:
                 c_rect = player_rects.get(p.id)
                 if not c_rect:
                     continue

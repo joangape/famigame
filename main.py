@@ -109,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def _on_player_event(event_type: str, player: Player) -> None:
         sound_engine.play(event_type)
+        manager.handle_player_event(event_type, player)
 
     state.set_event_listener(_on_player_event)
 
@@ -168,14 +169,21 @@ def main(argv: list[str] | None = None) -> int:
                     running = False
                 elif event.key in (pygame.K_f, pygame.K_F11):
                     pygame.display.toggle_fullscreen()
-                elif event.key in (pygame.K_UP, pygame.K_LEFT):
+                elif event.key == pygame.K_UP:
+                    manager.handle_input(_get_active_capitan(), "direction_change", direction="up")
+                elif event.key == pygame.K_DOWN:
+                    manager.handle_input(_get_active_capitan(), "direction_change", direction="down")
+                elif event.key == pygame.K_LEFT:
                     manager.handle_input(_get_active_capitan(), "direction_change", direction="left")
-                elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
+                elif event.key == pygame.K_RIGHT:
                     manager.handle_input(_get_active_capitan(), "direction_change", direction="right")
                 elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
                     manager.handle_input(_get_active_capitan(), "press", button="a")
                 elif event.key in (pygame.K_b, pygame.K_BACKSPACE):
                     manager.handle_input(_get_active_capitan(), "press", button="b")
+            elif event.type == pygame.KEYUP:
+                if event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT):
+                    manager.handle_input(_get_active_capitan(), "direction_change", direction="none")
 
         manager.update(now)
         manager.render(screen, state.snapshot(), now)

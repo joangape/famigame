@@ -82,9 +82,31 @@ El host gestiona el flujo visual completo mediante una máquina de estados desac
 1. **Lobby**: Sala de espera con código QR generado en vivo y lista de avatares conectados con soporte de saludo e inicio por el capitán.
 2. **Intro**: Pantalla de presentación de cada minijuego con título, instrucciones de 3 segundos y pistas de control.
 3. **Countdown**: Cuenta atrás cinemática (3, 2, 1... ¡YA!) para preparar a los jugadores.
-4. **Game**: Ejecución del minijuego activo con captura de eventos de mando en tiempo real.
+4. **Game**: Ejecución del minijuego activo con captura de eventos de mando en tiempo real y paso físico protegido (`dt <= 0.05s`).
 5. **Leaderboard (Resultados)**: Tabla de clasificación tras cada minijuego mostrando puntos de ronda y acumulados.
 6. **Podium**: Celebración final de los ganadores tras completar la serie de minijuegos.
+
+---
+
+## 🕹️ Motor de Minijuegos (`src/minigames/`)
+
+Famigame cuenta con una arquitectura de plugins modular para minijuegos 2D coordinada por `HostScreenManager` y `MinigameManager`:
+
+- **`BaseMinigame` (`src/minigames/base.py`)**: Clase base abstracta que define el contrato de ciclo de vida (`init`, `handle_input`, `update`, `render`, `is_finished`, `get_scores`).
+- **`MinigameManager` (`src/minigames/manager.py`)**: Registro desacoplado, rotación ordenada o aleatoria de minijuegos y acumulador de puntuaciones multi-ronda para clasificaciones persistentes y podio final.
+- **Física con Paso Temporal Protegido (*Delta Clamping*)**: La simulación física acota `dt <= 0.05s` (50 ms máximo por frame) para prevenir el efecto *tunneling* o desincronizaciones espaciales ante caídas de frames en la Raspberry Pi 3.
+- **Renderizado Responsive Vectorial**: Todos los elementos del minijuego adaptan dinámicamente sus coordenadas, tamaños y radios a 720p y 1080p mediante `get_scale_factor`.
+
+### Minijuego: Bomb Dodge (Esquiva la Bomba)
+El primer minijuego funcional completo integrado en la plataforma:
+- **Objetivo**: Sobrevivir en una arena neobrutalista delimitada mientras caen bombas del cielo con frecuencia acelerada (de 1.6s a 0.4s por bomba) durante una ronda de 45 segundos. Gana el último jugador en pie o quien más tiempo sobreviva.
+- **Vidas y Duración**: Cada jugador dispone de 3 vidas (corazones). Recibir un impacto descuenta 1 corazón y activa una ventana de 1.5s de invulnerabilidad con parpadeo del avatar.
+- **Advertencia Visual (*Telegraphing*)**: Las bombas proyectan sombras circulares crecientes en el suelo conforme caen desde el cielo, permitiendo anticipar el punto y radio de impacto.
+- **Controles**:
+  - **D-Pad**: Movimiento continuo en 8 direcciones dentro de los límites de la arena.
+  - **Botón [A]**: *Dash* (impulso de evasión rápida en la dirección actual) con tiempo de recarga (*cooldown*) de 1.5s indicado mediante un medidor circular en el HUD de cada jugador.
+- **Feedback Audiovisual (*Juice*)**: Detonaciones expansivas con onda expansiva, sacudida de pantalla (*screen shake*), parpadeo tras daño y efectos sonoros (`jump`, `hit`, `explosion`) generados en tiempo real por `SoundEngine`.
+- **Puntuación de Ronda**: 1º puesto: 100 pts (+10 pts por corazón restante), 2º puesto: 60 pts (+10 pts por corazón), 3º puesto: 40 pts, 4º puesto: 20 pts.
 
 ---
 
@@ -116,6 +138,7 @@ Consulta [harness/README.md](file:///Users/josegarces/Coding_projects/famigame/h
 - **[TASK-004](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-004-mobile-dpad-controller.md)**: Mando Web Táctil (D-Pad + Botones A/B) (DONE).
 - **[TASK-005](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-005-host-display-lobby-qr.md)**: Pantalla Host HDMI y Lobby con Código QR (DONE).
 - **[TASK-008](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-008-full-hd-resolution-support.md)**: Soporte y Configuración de Resolución Full HD (1080p) (DONE).
-- **[TASK-006](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)**: Motor y Ciclo de Vida de Minijuegos.
+- **[TASK-011](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-011-sound-effects-engine.md)**: Motor de Sonidos y Efectos de Audio (DONE).
+- **[TASK-006](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)**: Motor y Ciclo de Vida de Minijuegos (DONE).
 - **[TASK-009](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)**: Minijuego Disk Shooter (Disparo a Discos Menguantes).
 - **[TASK-010](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta).

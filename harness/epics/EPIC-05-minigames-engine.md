@@ -1,23 +1,62 @@
 # EPIC-05: Minigames Engine & Initial Minigames
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P1
 
 ## Descripción
-Diseñar una arquitectura modular y extensible para poder añadir nuevos minijuegos de forma trivial (estilo WarioWare / Mario Party), con ciclo de vida estandarizado, y construir los primeros minijuegos prototipo.
+Diseñar una arquitectura modular y extensible para poder añadir nuevos minijuegos de forma trivial (estilo *WarioWare* / *Mario Party*), con ciclo de vida estandarizado, y construir los minijuegos iniciales del sistema Famigame.
 
-## Arquitectura de un Minijuego
-Cada minijuego debe implementar un contrato o interfaz estándar:
-- `init(players)`: Configura el estado inicial, posiciones de jugadores, elementos en pantalla.
-- `handle_input(player_id, action, state)`: Procesa pulsaciones de botones (D-pad direcciones, A, B).
-- `update(dt)`: Actualiza la física, colisiones y condiciones de victoria/eliminación.
-- `render(surface_or_canvas)`: Dibuja los gráficos 2D en pantalla.
-- `get_scores()`: Devuelve los puntos obtenidos por cada jugador.
-- `is_finished()`: Indica si el tiempo ha concluido o si queda un único superviviente.
+---
 
-## Minijuegos Iniciales Planificados
-1. **Bomb Dodge (Esquiva la Bomba)**: Caen bombas del cielo o persiguen a los jugadores; gana el último en pie o quien más tiempo aguante.
-2. **Button Smasher (Carrera a tope)**: Carrera en pista recta donde pulsar rápidamente los botones A y B alternos hace correr al personaje.
-3. **Coin Rush (Lluvia de Monedas)**: Recoger la mayor cantidad de monedas que aparecen en la arena antes de que se agote el tiempo.
-4. **Disk Shooter (Caza de Discos Menguantes - TASK-009)**: Cada jugador controla una retícula en pantalla. Aparecen discos en posiciones aleatorias que se mueven y encogen hasta desaparecer. El primer jugador que dispara al disco suma 1 punto.
-5. **Treadmill Dash (Carrera de Obstáculos en la Cinta - TASK-010)**: Los avatares corren sobre una cinta transportadora que se mueve de izquierda a derecha. Aparecen obstáculos altos y bajos que deben saltar o esquivar agachándose. Los jugadores se desplazan ligeramente más rápido que la cinta. Gana el primero en cruzar el margen derecho de la pantalla.
+## Arquitectura del Motor de Minijuegos (`src/minigames/`)
+
+El motor opera bajo una arquitectura de plugins desacoplada compuesta por tres pilares:
+
+### 1. Contrato de Ciclo de Vida (`BaseMinigame` en `src/minigames/base.py`)
+Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cualquier minijuego 2D:
+- `__init__(info, players, screen_size, sound_engine)`: Configuración base con metadatos y referencia tolerante al motor de sonido.
+- `init(players, screen_size)`: Inicialización de estados de juego por jugador, geometría de arena y contadores.
+- `handle_input(player, action, direction, button) -> bool`: Enrutamiento y procesamiento de señales de mando en tiempo real.
+- `update(dt)`: Simulación de física, temporizadores, colisiones y condiciones de victoria con paso acotado (`dt <= 0.05s`).
+- `render(screen, players, now)`: Renderizado directo en la superficie nativa escalado dinámicamente con `get_scale_factor`.
+- `is_finished() -> bool`: Evaluación de finalización de partida (último superviviente, empate o tiempo agotado).
+- `get_scores() -> list[PlayerScore]`: Cálculo y ordenación de puntuaciones de la ronda.
+
+### 2. Gestor de Minijuegos y Torneo (`MinigameManager` en `src/minigames/manager.py`)
+- **Registro**: Permite registrar dinámicamente clases de minijuegos con sus metadatos (`MinigameInfo`).
+- **Rotación**: Controla el avance ordenado circular o selección entre minijuegos registrados.
+- **Factoría**: Crea instancias de minijuegos configuradas con los jugadores conectados y tamaño de pantalla.
+- **Acumulador de Puntuaciones**: Mantiene el acumulado global de puntos a lo largo de múltiples rondas para alimentar la tabla de clasificación (`RESULTS`) y el podio final (`PODIUM`).
+
+### 3. Integración en `HostScreenManager` (`src/screen_manager.py`)
+- Al completar la cuenta atrás (`COUNTDOWN`), el anfitrión inicializa `active_game` a través de `MinigameManager.create_game()`.
+- En el estado `ScreenState.GAME`, el bucle principal invoca `update(dt)` limitando `dt = min(now - last, 0.05)` para evitar *tunneling* o desincronización por caídas de frames en la Raspberry Pi 3.
+- Cuando `active_game.is_finished()` retorna `True`, se transfieren las puntuaciones a `minigame_manager.record_round_scores()` y se conmuta automáticamente a `ScreenState.RESULTS`.
+- Desde `RESULTS`, pulsar [A] rota al siguiente minijuego o conduce a `ScreenState.PODIUM` tras culminar la serie de rondas.
+
+---
+
+## Tareas del Epic
+
+- [x] **[TASK-006: Motor y Ciclo de Vida de Minijuegos](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)** (DONE):
+  - Creación de `BaseMinigame` y `MinigameManager`.
+  - Integración completa del ciclo de vida en `HostScreenManager`.
+  - Implementación completa del primer minijuego funcional: **Bomb Dodge (Esquiva la Bomba)** (`src/minigames/bomb_dodge.py`).
+  - Verificación exhaustiva de casos límite: desconexión de jugadores a mitad de partida, empates simultáneos, *spamming* de dash/D-pad y saltos temporales (*lag spikes*).
+  - 37 tests dedicados en `tests/test_minigames.py` (110 tests totales en la suite).
+- [ ] **[TASK-009: Minijuego Disk Shooter](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)** (TODO):
+  - Cada jugador controla una retícula en pantalla para disparar a discos menguantes.
+- [ ] **[TASK-010: Minijuego Treadmill Dash](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)** (TODO):
+  - Carrera de obstáculos en cinta transportadora con saltos y agachadas.
+
+---
+
+## Minijuegos Implementados
+
+### 1. Bomb Dodge (Esquiva la Bomba) — `src/minigames/bomb_dodge.py`
+- **Mecánica**: 2 a 8 jugadores se desplazan por una arena neobrutalista delimitada esquivando bombas que caen del cielo.
+- **Vidas y Duración**: Cada jugador dispone de 3 vidas (corazones). La ronda dura un máximo de 45 segundos, acelerando progresivamente la tasa de aparición de bombas (de 1.6s a 0.4s).
+- **Advertencia Visual (*Telegraphing*)**: Las bombas muestran sombras circulares en el suelo que crecen a medida que descienden, permitiendo a los jugadores anticipar la zona de impacto.
+- **Movimiento y Dash**: Movimiento continuo multidireccional con el D-pad y botón [A] para activar un impulso rápido (*dash*) con tiempo de recarga de 1.5s (indicado mediante un medidor circular en el HUD superior).
+- **Juice y Feedback Audiovisual**: Detonaciones con área de daño radial, sacudida de pantalla (*screen shake*), marco de invulnerabilidad de 1.5s con parpadeo del avatar tras recibir daño y efectos sonoros (`hit`, `explosion`, `jump`) vía `SoundEngine`.
+- **Puntuación**: Escalonada según orden de eliminación y vidas restantes (1º puesto: 100 pts + 10 pts/vida; 2º puesto: 60 pts + 10 pts/vida; 3º puesto: 40 pts; 4º puesto: 20 pts).

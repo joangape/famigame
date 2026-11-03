@@ -16,6 +16,11 @@ from src.host_ui import (
     draw_cute_avatar,
     hex_to_rgb,
 )
+from src.minigames.bomb_dodge import (
+    BOMB_DODGE_INFO,
+    BombDodgeMinigame,
+)
+from src.minigames.manager import MinigameManager
 from src.screens import (
     CountdownRenderer,
     IntroRenderer,
@@ -53,6 +58,7 @@ class HostScreenManager:
         url: str,
         min_players: int = 2,
         sound_engine: SoundEngine | None = None,
+        minigame_manager: MinigameManager | None = None,
     ) -> None:
         if not pygame.font.get_init():
             pygame.font.init()
@@ -60,6 +66,14 @@ class HostScreenManager:
         self.min_players = min_players
         self.sound_engine = sound_engine or get_sound_engine()
         self.state: ScreenState = ScreenState.LOBBY
+
+        if minigame_manager is None:
+            self.minigame_manager = MinigameManager(sound_engine=self.sound_engine)
+            self.minigame_manager.register(BombDodgeMinigame, BOMB_DODGE_INFO)
+        else:
+            self.minigame_manager = minigame_manager
+            if not self.minigame_manager.get_registered():
+                self.minigame_manager.register(BombDodgeMinigame, BOMB_DODGE_INFO)
 
         # Screen renderers
         self.lobby_renderer = LobbyRenderer(url, sound_engine=self.sound_engine)
@@ -70,7 +84,9 @@ class HostScreenManager:
 
         # State tracking
         self.current_minigame: MinigameInfo | None = None
-        self.next_minigame: MinigameInfo | None = None
+        self.next_minigame: MinigameInfo | None = (
+            self.minigame_manager.get_next_minigame() or BOMB_DODGE_INFO
+        )
         self.intro_start_time: float = 0.0
         self.countdown_start_time: float = 0.0
         self.countdown_duration: float = 3.0
@@ -78,8 +94,10 @@ class HostScreenManager:
         self.scores: list[PlayerScore] = []
         self.is_final_round: bool = False
         self._cached_players: list[Player] = []
+        self._screen_size: tuple[int, int] = (1280, 720)
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
         self.active_game: object | None = None
+        self._last_update_time: float = time.time()
 
     def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
         sz = max(10, size)
@@ -93,19 +111,37 @@ class HostScreenManager:
     def start_minigame(self, minigame: MinigameInfo, now: float | None = None) -> None:
         t = time.time() if now is None else now
         self.current_minigame = minigame
+        self.active_game = None
         self.intro_renderer.set_minigame(minigame)
         self.intro_start_time = t
+        self._last_update_time = t
         self.state = ScreenState.INTRO
         self.sound_engine.play("start")
 
     def start_countdown(self, now: float | None = None) -> None:
-        t = time.time() if now is None else now
+        t = self._last_update_time if now is None else now
         self.countdown_start_time = t
         self._last_countdown_stage = None
         self.state = ScreenState.COUNTDOWN
 
-    def start_game(self, now: float | None = None) -> None:
+    def start_game(
+        self, now: float | None = None, players: list[Player] | None = None
+    ) -> None:
+        t = time.time() if now is None else now
         self.state = ScreenState.GAME
+        self._last_update_time = t
+        if players is not None:
+            self._cached_players = list(players)
+        if self.active_game is None and self.current_minigame is not None:
+            try:
+                self.active_game = self.minigame_manager.create_game(
+                    self.current_minigame.id,
+                    self._cached_players,
+                    self._screen_size,
+                    sound_engine=self.sound_engine,
+                )
+            except KeyError:
+                self.active_game = None
 
     def finish_minigame(self, scores: list[PlayerScore], is_final: bool = False) -> None:
         self.scores = scores
@@ -124,14 +160,43 @@ class HostScreenManager:
         self.state = ScreenState.LOBBY
         self.lobby_renderer.cancel_launch()
         self.current_minigame = None
+        self.next_minigame = (
+            self.minigame_manager.get_next_minigame() or BOMB_DODGE_INFO
+        )
         self.scores = []
         self.is_final_round = False
+        self.active_game = None
+
+    def disconnect_player(self, player_id: str) -> None:
+        """Notifica al minijuego activo de la desconexión de un jugador."""
+        if self.active_game is not None and hasattr(self.active_game, "disconnect_player"):
+            self.active_game.disconnect_player(player_id)
+            if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
+                scores = (
+                    self.active_game.get_scores()
+                    if hasattr(self.active_game, "get_scores")
+                    else []
+                )
+                updated_scores = self.minigame_manager.record_round_scores(scores)
+                self.finish_minigame(updated_scores, is_final=self.is_final_round)
+
+    def handle_player_event(self, event_type: str, player: Player) -> None:
+        """Maneja eventos de ciclo de vida del jugador (p.ej. leave/disconnect)."""
+        if event_type == "leave":
+            self.disconnect_player(player.id)
 
     def update(self, now: float) -> None:
+        dt = min(0.05, max(0.001, now - self._last_update_time))
+        self._last_update_time = now
+
         if self.state == ScreenState.LOBBY:
             if self.lobby_renderer.is_launching and self.lobby_renderer.launch_started_at is not None:
                 if (now - self.lobby_renderer.launch_started_at) >= 0.5:
-                    next_game = self.next_minigame or DEFAULT_DEMO_MINIGAME
+                    next_game = (
+                        self.next_minigame
+                        or self.minigame_manager.get_next_minigame()
+                        or BOMB_DODGE_INFO
+                    )
                     self.next_minigame = None
                     self.start_minigame(next_game, now=now)
 
@@ -165,6 +230,19 @@ class HostScreenManager:
             if remaining <= -0.5:
                 self.start_game(now=now)
 
+        elif self.state == ScreenState.GAME:
+            if self.active_game is not None:
+                if hasattr(self.active_game, "update"):
+                    self.active_game.update(dt)
+                if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
+                    scores = (
+                        self.active_game.get_scores()
+                        if hasattr(self.active_game, "get_scores")
+                        else []
+                    )
+                    updated_scores = self.minigame_manager.record_round_scores(scores)
+                    self.finish_minigame(updated_scores, is_final=self.is_final_round)
+
     def handle_input(
         self,
         player: Player,
@@ -196,7 +274,7 @@ class HostScreenManager:
 
         elif self.state == ScreenState.GAME:
             if self.active_game is not None and hasattr(self.active_game, "handle_input"):
-                return bool(self.active_game.handle_input(player, action, direction, button))
+                return bool(self.active_game.handle_input(player, action, direction=direction, button=button))
             if player.is_capitan and action == "press" and button == "a":
                 # Demo simulation: assign descending scores
                 demo_scores = [
@@ -361,6 +439,7 @@ class HostScreenManager:
         players: list[Player],
         now: float,
     ) -> None:
+        self._screen_size = screen.get_size()
         self._cached_players = list(players)
 
         if self.state == ScreenState.LOBBY:
@@ -377,6 +456,8 @@ class HostScreenManager:
 
         elif self.state == ScreenState.GAME:
             if self.active_game is not None and hasattr(self.active_game, "render"):
+                if hasattr(self.active_game, "init") and not getattr(self.active_game, "players", None) and players:
+                    self.active_game.init(players, self._screen_size)
                 self.active_game.render(screen, players, now)
             else:
                 self._render_game_arena_card(screen, players, now)
