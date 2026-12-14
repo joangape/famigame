@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from enum import Enum
+import functools
+import threading
 import time
+from typing import Callable
 import pygame
 
 from src.audio import SoundEngine, get_sound_engine
@@ -20,12 +23,18 @@ from src.minigames.bomb_dodge import (
     BOMB_DODGE_INFO,
     BombDodgeMinigame,
 )
+from src.minigames.disk_shooter import (
+    DISK_SHOOTER_INFO,
+    DiskShooterMinigame,
+)
 from src.minigames.manager import MinigameManager
 from src.screens import (
     CountdownRenderer,
+    GameSelectRenderer,
     IntroRenderer,
     LeaderboardRenderer,
     MinigameInfo,
+    PauseDialogRenderer,
     PlayerScore,
     PodiumRenderer,
     _draw_neobrutalist_background,
@@ -35,6 +44,7 @@ from src.state import Player
 
 class ScreenState(str, Enum):
     LOBBY = "lobby"
+    GAME_SELECT = "game_select"
     INTRO = "intro"
     COUNTDOWN = "countdown"
     GAME = "game"
@@ -52,6 +62,17 @@ DEFAULT_DEMO_MINIGAME = MinigameInfo(
 )
 
 
+def _synchronized(method):
+    """Las entradas llegan desde el hilo del servidor mientras el principal dibuja."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class HostScreenManager:
     def __init__(
         self,
@@ -62,6 +83,7 @@ class HostScreenManager:
     ) -> None:
         if not pygame.font.get_init():
             pygame.font.init()
+        self._lock = threading.RLock()
         self.url = url
         self.min_players = min_players
         self.sound_engine = sound_engine or get_sound_engine()
@@ -70,6 +92,7 @@ class HostScreenManager:
         if minigame_manager is None:
             self.minigame_manager = MinigameManager(sound_engine=self.sound_engine)
             self.minigame_manager.register(BombDodgeMinigame, BOMB_DODGE_INFO)
+            self.minigame_manager.register(DiskShooterMinigame, DISK_SHOOTER_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():
@@ -81,12 +104,15 @@ class HostScreenManager:
         self.countdown_renderer = CountdownRenderer(duration=3.0)
         self.leaderboard_renderer = LeaderboardRenderer()
         self.podium_renderer = PodiumRenderer()
+        self.select_renderer = GameSelectRenderer()
+        self.pause_renderer = PauseDialogRenderer()
 
         # State tracking
         self.current_minigame: MinigameInfo | None = None
-        self.next_minigame: MinigameInfo | None = (
-            self.minigame_manager.get_next_minigame() or BOMB_DODGE_INFO
-        )
+        self.played_ids: set[str] = set()
+        self.paused: bool = False
+        self._paused_at: float = 0.0
+        self.roster_lock_listener: Callable[[bool], None] | None = None
         self.intro_start_time: float = 0.0
         self.countdown_start_time: float = 0.0
         self.countdown_duration: float = 3.0
@@ -97,6 +123,7 @@ class HostScreenManager:
         self._screen_size: tuple[int, int] = (1280, 720)
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
         self.active_game: object | None = None
+        self.haptic_listener: Callable[[str, list[int]], None] | None = None
         self._last_update_time: float = time.time()
 
     def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
@@ -107,6 +134,50 @@ class HostScreenManager:
             font.set_bold(bold)
             self._fonts[key] = font
         return self._fonts[key]
+
+    def open_game_select(self) -> None:
+        """Cierra la lista de jugadores y muestra los juegos disponibles."""
+        self.lobby_renderer.cancel_launch()
+        self.active_game = None
+        self.current_minigame = None
+        self.paused = False
+        self.select_renderer.set_games(
+            self.minigame_manager.get_registered(), self.played_ids
+        )
+        self.state = ScreenState.GAME_SELECT
+        if self.roster_lock_listener is not None:
+            self.roster_lock_listener(True)
+
+    @_synchronized
+    def toggle_pause(self) -> bool | None:
+        """Retorna el nuevo estado de pausa, o None si no hay partida en curso."""
+        if self.state != ScreenState.GAME:
+            return None
+        if self.paused:
+            self.paused = False
+        else:
+            self.paused = True
+            self._paused_at = time.time()
+            self.pause_renderer.reset()
+        self.sound_engine.play("click")
+        return self.paused
+
+    def restart_minigame(self) -> None:
+        self.paused = False
+        self.active_game = None
+        self.start_countdown(now=time.time())
+
+    def _complete_round(self) -> None:
+        game = self.active_game
+        scores = game.get_scores() if hasattr(game, "get_scores") else []
+        if self.current_minigame is not None:
+            self.played_ids.add(self.current_minigame.id)
+        is_final = all(
+            info.id in self.played_ids for info in self.minigame_manager.get_registered()
+        )
+        self.finish_minigame(
+            self.minigame_manager.record_round_scores(scores), is_final=is_final
+        )
 
     def start_minigame(self, minigame: MinigameInfo, now: float | None = None) -> None:
         t = time.time() if now is None else now
@@ -144,6 +215,7 @@ class HostScreenManager:
                 self.active_game = None
 
     def finish_minigame(self, scores: list[PlayerScore], is_final: bool = False) -> None:
+        self.paused = False
         self.scores = scores
         self.is_final_round = is_final
         self.leaderboard_renderer.set_scores(scores, is_final=is_final)
@@ -156,35 +228,42 @@ class HostScreenManager:
         self.state = ScreenState.PODIUM
         self.sound_engine.play("win")
 
+    @_synchronized
     def reset_to_lobby(self) -> None:
+        """Vuelve al inicio: reabre la lista de jugadores y reinicia el torneo."""
         self.state = ScreenState.LOBBY
         self.lobby_renderer.cancel_launch()
         self.current_minigame = None
-        self.next_minigame = (
-            self.minigame_manager.get_next_minigame() or BOMB_DODGE_INFO
-        )
         self.scores = []
         self.is_final_round = False
         self.active_game = None
+        self.paused = False
+        self.played_ids.clear()
+        self.minigame_manager.reset_scores()
+        if self.roster_lock_listener is not None:
+            self.roster_lock_listener(False)
 
+    @_synchronized
     def disconnect_player(self, player_id: str) -> None:
         """Notifica al minijuego activo de la desconexión de un jugador."""
-        if self.active_game is not None and hasattr(self.active_game, "disconnect_player"):
-            self.active_game.disconnect_player(player_id)
-            if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
-                scores = (
-                    self.active_game.get_scores()
-                    if hasattr(self.active_game, "get_scores")
-                    else []
-                )
-                updated_scores = self.minigame_manager.record_round_scores(scores)
-                self.finish_minigame(updated_scores, is_final=self.is_final_round)
+        game = self.active_game
+        if game is not None and hasattr(game, "disconnect_player"):
+            game.disconnect_player(player_id)
+            # En pausa, el final se resuelve al reanudar.
+            if (
+                self.state == ScreenState.GAME
+                and not self.paused
+                and hasattr(game, "is_finished")
+                and game.is_finished()
+            ):
+                self._complete_round()
 
     def handle_player_event(self, event_type: str, player: Player) -> None:
         """Maneja eventos de ciclo de vida del jugador (p.ej. leave/disconnect)."""
         if event_type == "leave":
             self.disconnect_player(player.id)
 
+    @_synchronized
     def update(self, now: float) -> None:
         dt = min(0.05, max(0.001, now - self._last_update_time))
         self._last_update_time = now
@@ -192,13 +271,7 @@ class HostScreenManager:
         if self.state == ScreenState.LOBBY:
             if self.lobby_renderer.is_launching and self.lobby_renderer.launch_started_at is not None:
                 if (now - self.lobby_renderer.launch_started_at) >= 0.5:
-                    next_game = (
-                        self.next_minigame
-                        or self.minigame_manager.get_next_minigame()
-                        or BOMB_DODGE_INFO
-                    )
-                    self.next_minigame = None
-                    self.start_minigame(next_game, now=now)
+                    self.open_game_select()
 
         elif self.state == ScreenState.INTRO:
             if self.current_minigame is not None:
@@ -230,19 +303,60 @@ class HostScreenManager:
             if remaining <= -0.5:
                 self.start_game(now=now)
 
-        elif self.state == ScreenState.GAME:
+        elif self.state == ScreenState.GAME and not self.paused:
             if self.active_game is not None:
                 if hasattr(self.active_game, "update"):
                     self.active_game.update(dt)
+                if hasattr(self.active_game, "drain_haptics"):
+                    for player_id, pattern in self.active_game.drain_haptics():
+                        if self.haptic_listener is not None:
+                            self.haptic_listener(player_id, pattern)
                 if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
-                    scores = (
-                        self.active_game.get_scores()
-                        if hasattr(self.active_game, "get_scores")
-                        else []
-                    )
-                    updated_scores = self.minigame_manager.record_round_scores(scores)
-                    self.finish_minigame(updated_scores, is_final=self.is_final_round)
+                    self._complete_round()
 
+    def _handle_pause_input(
+        self,
+        player: Player,
+        action: str,
+        direction: str | None,
+        button: str | None,
+    ) -> bool:
+        game = self.active_game
+        if not player.is_capitan:
+            # Las direcciones se siguen registrando para no dejar teclas "pegadas".
+            if action == "direction_change" and hasattr(game, "handle_input"):
+                game.handle_input(player, action, direction=direction, button=button)
+            return False
+
+        if hasattr(game, "handle_input"):
+            game.handle_input(player, "direction_change", direction="none")
+
+        if action == "direction_change":
+            if self.pause_renderer.move(direction):
+                self.sound_engine.play("click")
+                return True
+            return False
+
+        if action != "press":
+            return False
+        if button == "b":
+            self.toggle_pause()
+            return True
+        if button != "a":
+            return False
+
+        choice = self.pause_renderer.selected_option
+        if choice == PauseDialogRenderer.RESUME:
+            self.toggle_pause()
+        elif choice == PauseDialogRenderer.RESTART:
+            self.sound_engine.play("click")
+            self.restart_minigame()
+        else:
+            self.sound_engine.play("click")
+            self.reset_to_lobby()
+        return True
+
+    @_synchronized
     def handle_input(
         self,
         player: Player,
@@ -259,6 +373,27 @@ class HostScreenManager:
                 players=self._cached_players,
             )
 
+        elif self.state == ScreenState.GAME_SELECT:
+            if not player.is_capitan:
+                return False
+            if action == "direction_change":
+                if self.select_renderer.move(direction):
+                    self.sound_engine.play("click")
+                    return True
+                return False
+            if action == "press" and button == "a":
+                game = self.select_renderer.selected_game
+                if game is None:
+                    return False
+                self.start_minigame(game, now=self._last_update_time)
+                return True
+            # Con el torneo empezado no se vuelve atrás: se perderían los puntos.
+            if action == "press" and button == "b" and not self.played_ids:
+                self.sound_engine.play("click")
+                self.reset_to_lobby()
+                return True
+            return False
+
         elif self.state == ScreenState.INTRO:
             handled = self.intro_renderer.handle_input(
                 player, action, direction=direction, button=button
@@ -273,6 +408,8 @@ class HostScreenManager:
             return False
 
         elif self.state == ScreenState.GAME:
+            if self.paused:
+                return self._handle_pause_input(player, action, direction, button)
             if self.active_game is not None and hasattr(self.active_game, "handle_input"):
                 return bool(self.active_game.handle_input(player, action, direction=direction, button=button))
             if player.is_capitan and action == "press" and button == "a":
@@ -297,12 +434,8 @@ class HostScreenManager:
                 self.sound_engine.play("click")
                 if self.is_final_round:
                     self.show_podium()
-                elif self.next_minigame is not None:
-                    next_game = self.next_minigame
-                    self.next_minigame = None
-                    self.start_minigame(next_game)
                 else:
-                    self.reset_to_lobby()
+                    self.open_game_select()
                 return True
             return False
 
@@ -433,6 +566,7 @@ class HostScreenManager:
         hint_surf = hint_font.render(hint_text, True, INK_DARK)
         screen.blit(hint_surf, hint_surf.get_rect(center=hint_rect.center))
 
+    @_synchronized
     def render(
         self,
         screen: pygame.Surface,
@@ -445,6 +579,9 @@ class HostScreenManager:
         if self.state == ScreenState.LOBBY:
             self.lobby_renderer.render(screen, players, now)
 
+        elif self.state == ScreenState.GAME_SELECT:
+            self.select_renderer.render(screen, players, now)
+
         elif self.state == ScreenState.INTRO:
             elapsed = now - self.intro_start_time
             self.intro_renderer.render(screen, players, now, elapsed=elapsed)
@@ -455,12 +592,15 @@ class HostScreenManager:
             self.countdown_renderer.render(screen, players, now, remaining=remaining)
 
         elif self.state == ScreenState.GAME:
+            frame_time = self._paused_at if self.paused else now
             if self.active_game is not None and hasattr(self.active_game, "render"):
                 if hasattr(self.active_game, "init") and not getattr(self.active_game, "players", None) and players:
                     self.active_game.init(players, self._screen_size)
-                self.active_game.render(screen, players, now)
+                self.active_game.render(screen, players, frame_time)
             else:
-                self._render_game_arena_card(screen, players, now)
+                self._render_game_arena_card(screen, players, frame_time)
+            if self.paused:
+                self.pause_renderer.render(screen)
 
         elif self.state == ScreenState.RESULTS:
             self.leaderboard_renderer.render(screen, players, now)

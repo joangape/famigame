@@ -65,6 +65,10 @@ class LobbyState:
         self._input_listener: Callable[[Player, str, str | None, str | None], None] | None = None
         self._event_listener: Callable[[str, Player], None] | None = None
         self._fullscreen_listener: Callable[[], None] | None = None
+        self._haptic_listener: Callable[[str, list[int]], None] | None = None
+        self._pause_listener: Callable[[], bool | None] | None = None
+        self._roster_locked = False
+        self._away: dict[str, Player] = {}
 
     def _recalculate_capitan_locked(self) -> None:
         if not self._players:
@@ -121,7 +125,81 @@ class LobbyState:
                 pass
         return True
 
-    def add_player(self, name: str = "") -> Player:
+    def set_haptic_listener(
+        self,
+        callback: Callable[[str, list[int]], None] | None,
+    ) -> None:
+        with self._lock:
+            self._haptic_listener = callback
+
+    def send_haptic(self, player_id: str, pattern: list[int]) -> bool:
+        """Pide que vibre el mando de un jugador. Retorna False si no se puede."""
+        with self._lock:
+            if player_id not in self._players:
+                return False
+            listener = self._haptic_listener
+
+        if listener is None:
+            return False
+        try:
+            listener(player_id, pattern)
+        except Exception:
+            return False
+        return True
+
+    def set_pause_listener(self, callback: Callable[[], bool | None] | None) -> None:
+        with self._lock:
+            self._pause_listener = callback
+
+    def trigger_pause(self, player_id: str) -> str:
+        """Retorna "paused", "resumed", "unavailable" o "forbidden"."""
+        with self._lock:
+            player = self._players.get(player_id)
+            if player is None or not player.is_capitan:
+                return "forbidden"
+            listener = self._pause_listener
+
+        paused = listener() if listener is not None else None
+        if paused is None:
+            return "unavailable"
+        return "paused" if paused else "resumed"
+
+    def set_roster_locked(self, locked: bool) -> None:
+        """Con la lista cerrada solo pueden volver quienes ya estaban."""
+        with self._lock:
+            self._roster_locked = locked
+            if not locked:
+                self._away.clear()
+
+    def _rejoin_locked(self, name: str, previous_id: str | None) -> Player | None:
+        player = self._away.get(previous_id or "")
+        if player is None or (name and name != player.name):
+            player = next((p for p in self._away.values() if name and p.name == name), None)
+        if player is None:
+            return None
+        del self._away[player.id]
+        player.input_state = {"direction": "none", "buttons": {"a": False, "b": False}}
+        player.last_ping_at = time.time()
+        self._players[player.id] = player
+        self._recalculate_capitan_locked()
+        return player
+
+    def add_player(self, name: str = "", previous_id: str | None = None) -> Player | None:
+        """Retorna None si la lista está cerrada y no es un jugador que vuelve."""
+        with self._lock:
+            if self._roster_locked:
+                player = self._rejoin_locked((name or "").strip()[:16], previous_id)
+                listener = self._event_listener
+            else:
+                player = None
+        if self._roster_locked:
+            if player is not None and listener is not None:
+                try:
+                    listener("join", player)
+                except Exception:
+                    pass
+            return player
+
         with self._lock:
             self._counter += 1
             n = self._counter
@@ -157,6 +235,8 @@ class LobbyState:
         removed: Player | None = None
         with self._lock:
             removed = self._players.pop(player_id, None)
+            if removed is not None and self._roster_locked:
+                self._away[removed.id] = removed
             self._recalculate_capitan_locked()
             listener = self._event_listener
 
@@ -207,12 +287,14 @@ class LobbyState:
                 player.last_input_at = now
                 updated = True
 
-            if updated and self._input_listener is not None:
-                try:
-                    self._input_listener(player, action, direction, button)
-                except Exception:
-                    pass
-            return updated
+            listener = self._input_listener
+
+        if updated and listener is not None:
+            try:
+                listener(player, action, direction, button)
+            except Exception:
+                pass
+        return updated
 
     def get_player_input(self, player_id: str) -> dict | None:
         with self._lock:

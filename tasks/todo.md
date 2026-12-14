@@ -103,14 +103,14 @@
 **Description:** Implementar el minijuego de puntería y reflejos en tiempo real. Cada jugador controla una retícula en pantalla identificada con su color y avatar. Aparecen discos en posiciones aleatorias que se desplazan y reducen su tamaño progresivamente hasta desaparecer. El primer jugador que dispara al disco con el botón A se anota un punto.
 
 **Acceptance criteria:**
-- [ ] Retículas independientes por jugador movidas con D-Pad y coloreadas con la identidad visual del jugador.
-- [ ] Generación continua de discos en posiciones y trayectorias aleatorias con encogimiento progresivo temporal.
-- [ ] Detección síncrona de colisión y registro exclusivo de punto al primer jugador que acierte al disco.
-- [ ] Efectos visuales retro-cute: pop de partículas al impactar, retroceso de retícula y vibración háptica en móvil.
-- [ ] Marcador en tiempo real con límite de tiempo/rondas y pantalla de podio final.
+- [x] Retículas independientes por jugador movidas con D-Pad y coloreadas con la identidad visual del jugador.
+- [x] Generación continua de discos en posiciones y trayectorias aleatorias con encogimiento progresivo temporal.
+- [x] Detección síncrona de colisión y registro exclusivo de punto al primer jugador que acierte al disco.
+- [x] Efectos visuales retro-cute: pop de partículas al impactar, retroceso de retícula y vibración háptica en móvil.
+- [x] Marcador en tiempo real con límite de tiempo/rondas y pantalla de podio final.
 
 **Verification:**
-- [ ] Tests unitarios de física, colisiones y puntuación en `tests/test_minigame_disk_shooter.py`.
+- [x] Tests unitarios de física, colisiones y puntuación en `tests/test_minigame_disk_shooter.py`.
 
 ---
 

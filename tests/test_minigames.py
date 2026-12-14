@@ -971,8 +971,6 @@ def test_host_screen_manager_bomb_dodge_full_lifecycle():
     players = [p1, p2]
 
     manager = HostScreenManager("http://127.0.0.1:8080")
-    # Verify default next_minigame is BOMB_DODGE_INFO
-    assert manager.next_minigame == BOMB_DODGE_INFO
     assert manager.state == ScreenState.LOBBY
 
     screen = pygame.Surface((1280, 720))
@@ -984,8 +982,10 @@ def test_host_screen_manager_bomb_dodge_full_lifecycle():
     assert manager.lobby_renderer.is_launching is True
     manager.lobby_renderer.launch_started_at = 10.0
 
-    # Advance past 0.5s lobby launch delay -> transitions to INTRO
+    # Advance past 0.5s lobby launch delay -> game selection, then the captain picks
     manager.update(now=10.6)
+    assert manager.state == ScreenState.GAME_SELECT
+    assert manager.handle_input(p1, "press", button="a") is True
     assert manager.state == ScreenState.INTRO
     assert manager.current_minigame == BOMB_DODGE_INFO
 
@@ -1033,13 +1033,9 @@ def test_host_screen_manager_bomb_dodge_full_lifecycle():
     assert manager.scores[0].player.id == "p1"
     assert manager.scores[0].total_score > 0
 
-    # In RESULTS: captain pressing [A] advances to next game or PODIUM if final
-    next_info = MinigameInfo("test_g2", "Game 2", "Sub", "Inst", "Ctrl")
-    manager.next_minigame = next_info
-    next_handled = manager.handle_input(p1, "press", button="a")
-    assert next_handled is True
-    assert manager.state == ScreenState.INTRO
-    assert manager.current_minigame == next_info
+    # In RESULTS: captain pressing [A] goes back to game selection
+    assert manager.handle_input(p1, "press", button="a") is True
+    assert manager.state == ScreenState.GAME_SELECT
 
     # Test final round advancement to PODIUM
     manager.finish_minigame(manager.scores, is_final=True)

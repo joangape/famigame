@@ -1,6 +1,6 @@
 # TASK-009: Minijuego Disk Shooter (Disparo a Discos Menguantes)
 
-- **Status**: TODO
+- **Status**: DONE
 - **Priority**: P1
 - **Epic**: EPIC-05
 
@@ -36,10 +36,13 @@ Minijuego de puntería y reflejos en tiempo real ("Disk Shooter"). Cada jugador 
 - **Vibración háptica**: `navigator.vibrate(20)` al disparar, y patrón especial `navigator.vibrate([30, 40, 50])` si consigue acertar a un disco.
 
 ## Criterios de Aceptación
-- [ ] Clase `DiskShooterMinigame` implementando la interfaz `BaseMinigame` (`init`, `handle_input`, `update`, `render`, `get_scores`, `is_finished`).
-- [ ] Renderizado de retículas diferenciadas por color y forma geométrica para cada jugador conectado.
-- [ ] Spawning aleatorio de discos móviles que disminuyen de tamaño hasta desaparecer si no son impactados.
-- [ ] Detección síncrona de colisión en disparos con asignación de punto exclusivo al primer impacto.
-- [ ] Animaciones de explosión/pop de partículas al destruir discos y animaciones de retroceso en retículas.
-- [ ] HUD de tiempo restante y puntuación en vivo, y pantalla de resultados con podio final.
-- [ ] Pruebas unitarias de física, colisiones y ciclo de vida del juego en `tests/test_minigame_disk_shooter.py`.
+- [x] Clase `DiskShooterMinigame` implementando la interfaz `BaseMinigame` (`init`, `handle_input`, `update`, `render`, `get_scores`, `is_finished`).
+- [x] Renderizado de retículas diferenciadas por color y forma geométrica para cada jugador conectado.
+- [x] Spawning aleatorio de discos móviles que disminuyen de tamaño hasta desaparecer si no son impactados.
+- [x] Detección síncrona de colisión en disparos con asignación de punto exclusivo al primer impacto.
+- [x] Animaciones de explosión/pop de partículas al destruir discos y animaciones de retroceso en retículas.
+- [x] HUD de tiempo restante y puntuación en vivo, y pantalla de resultados con podio final.
+- [x] Pruebas unitarias de física, colisiones y ciclo de vida del juego en `tests/test_minigame_disk_shooter.py`.
+
+## Verificación
+- Probado en móviles reales.

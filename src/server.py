@@ -152,6 +152,25 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                 except Exception:
                     pass
 
+    async def send_haptic(player_id: str, pattern: list[int]) -> None:
+        for ws_conn, player in list(active_connections.items()):
+            if player.id == player_id and not ws_conn.closed:
+                try:
+                    await ws_conn.send_json({"type": "haptic", "pattern": pattern})
+                except Exception:
+                    pass
+
+    async def register_haptics(_app: web.Application) -> None:
+        loop = asyncio.get_running_loop()
+
+        def _on_haptic(player_id: str, pattern: list[int]) -> None:
+            # Se llama desde el hilo del juego; el envío ocurre en el del servidor.
+            asyncio.run_coroutine_threadsafe(send_haptic(player_id, pattern), loop)
+
+        state.set_haptic_listener(_on_haptic)
+
+    app.on_startup.append(register_haptics)
+
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=15.0)
         await ws.prepare(request)
@@ -171,9 +190,19 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                     if msg_type == "join":
                         if current_player is None:
                             raw_name = msg_data.get("name", "")
+                            previous_id = msg_data.get("previous_id")
                             current_player = state.add_player(
-                                raw_name if isinstance(raw_name, str) else ""
+                                raw_name if isinstance(raw_name, str) else "",
+                                previous_id=previous_id if isinstance(previous_id, str) else None,
                             )
+                            if current_player is None:
+                                await ws.send_json(
+                                    {
+                                        "type": "join_rejected",
+                                        "message": "La partida ya ha empezado. Entra cuando vuelva a la pantalla de inicio.",
+                                    }
+                                )
+                                continue
                             active_connections[ws] = current_player
                         await ws.send_json(
                             {"type": "joined", "player": current_player.to_dict()}
@@ -184,6 +213,14 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                         await ws.send_json(
                             {"type": "pong", "player_id": current_player.id}
                         )
+                    elif msg_type == "pause" and current_player is not None:
+                        status = state.trigger_pause(current_player.id)
+                        if status == "forbidden":
+                            await ws.send_json(
+                                {"type": "error", "message": "Solo el Capitán puede pausar"}
+                            )
+                        else:
+                            await ws.send_json({"type": "pause_state", "status": status})
                     elif msg_type == "toggle_fullscreen" and current_player is not None:
                         if state.trigger_fullscreen_toggle(current_player.id):
                             await ws.send_json(

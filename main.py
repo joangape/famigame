@@ -106,10 +106,15 @@ def main(argv: list[str] | None = None) -> int:
     sound_engine.set_master_volume(max(0, min(100, args.volume)) / 100.0)
 
     manager = HostScreenManager(url, sound_engine=sound_engine)
+    manager.haptic_listener = state.send_haptic
+    manager.roster_lock_listener = state.set_roster_locked
+    state.set_pause_listener(manager.toggle_pause)
 
     def _on_player_event(event_type: str, player: Player) -> None:
         sound_engine.play(event_type)
         manager.handle_player_event(event_type, player)
+        if event_type == "leave" and not state.snapshot():
+            manager.reset_to_lobby()
 
     state.set_event_listener(_on_player_event)
 
@@ -169,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
                     running = False
                 elif event.key in (pygame.K_f, pygame.K_F11):
                     pygame.display.toggle_fullscreen()
+                elif event.key == pygame.K_p:
+                    manager.toggle_pause()
                 elif event.key == pygame.K_UP:
                     manager.handle_input(_get_active_capitan(), "direction_change", direction="up")
                 elif event.key == pygame.K_DOWN:

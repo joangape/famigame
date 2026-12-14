@@ -130,12 +130,17 @@ python3 main.py --debug-gamepad
 
 ### Ciclo de Estados de Pantalla (HostScreenManager)
 El host gestiona el flujo visual completo mediante una máquina de estados desacoplada:
-1. **Lobby**: Sala de espera con código QR generado en vivo y lista de avatares conectados con soporte de saludo e inicio por el capitán.
-2. **Intro**: Pantalla de presentación de cada minijuego con título, instrucciones de 3 segundos y pistas de control.
-3. **Countdown**: Cuenta atrás cinemática (3, 2, 1... ¡YA!) para preparar a los jugadores.
-4. **Game**: Ejecución del minijuego activo con captura de eventos de mando en tiempo real y paso físico protegido (`dt <= 0.05s`).
-5. **Leaderboard (Resultados)**: Tabla de clasificación tras cada minijuego mostrando puntos de ronda y acumulados.
-6. **Podium**: Celebración final de los ganadores tras completar la serie de minijuegos.
+1. **Lobby**: Sala de espera con código QR y lista de jugadores. Cuando el capitán acepta, la lista queda cerrada.
+2. **Selección de juego**: El capitán elige con la cruceta y [A]. Antes del primer juego puede volver al lobby con [B].
+3. **Intro**: Presentación del minijuego con instrucciones y pistas de control.
+4. **Countdown**: Cuenta atrás (3, 2, 1... ¡YA!).
+5. **Game**: Minijuego activo, con paso físico protegido (`dt <= 0.05s`). El capitán puede pausarlo.
+6. **Resultados**: Puntos de ronda y acumulados. Después se vuelve a la selección de juego.
+7. **Podium**: Al haber jugado todos los minijuegos. Después se vuelve al lobby y se reinician los puntos.
+
+**Pausa**: el capitán la activa con el botón «Pausa» de su móvil (o la tecla `P` en el host). Ofrece reanudar, reiniciar el juego o salir al lobby.
+
+**Lista cerrada**: no entran jugadores nuevos hasta volver al lobby. Quien ya estaba y pierde la conexión recupera su número y color al volver a conectarse (desde la siguiente ronda juega de nuevo). Si se desconectan todos, se vuelve al lobby.
 
 ---
 
@@ -158,6 +163,12 @@ El primer minijuego funcional completo integrado en la plataforma:
   - **Botón [A]**: *Dash* (impulso de evasión rápida en la dirección actual) con tiempo de recarga (*cooldown*) de 1.5s indicado mediante un medidor circular en el HUD de cada jugador.
 - **Feedback Audiovisual (*Juice*)**: Detonaciones expansivas con onda expansiva, sacudida de pantalla (*screen shake*), parpadeo tras daño y efectos sonoros (`jump`, `hit`, `explosion`) generados en tiempo real por `SoundEngine`.
 - **Puntuación de Ronda**: 1º puesto: 100 pts (+10 pts por corazón restante), 2º puesto: 60 pts (+10 pts por corazón), 3º puesto: 40 pts, 4º puesto: 20 pts.
+
+---
+
+### Minijuego: Caza los Discos (Disk Shooter)
+
+Cada jugador mueve una retícula de su color con el D-Pad y dispara con **[A]** a discos que se mueven, rebotan y encogen. El primer disparo que alcanza un disco se lleva el punto y el móvil del jugador vibra. La partida dura 45 segundos o 35 discos. Al terminar, los puestos dan 100, 60, 40 y 20 puntos de torneo (0 si no se acierta ninguno).
 
 ---
 
@@ -191,5 +202,5 @@ Consulta [harness/README.md](file:///Users/josegarces/Coding_projects/famigame/h
 - **[TASK-008](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-008-full-hd-resolution-support.md)**: Soporte y Configuración de Resolución Full HD (1080p) (DONE).
 - **[TASK-011](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-011-sound-effects-engine.md)**: Motor de Sonidos y Efectos de Audio (DONE).
 - **[TASK-006](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)**: Motor y Ciclo de Vida de Minijuegos (DONE).
-- **[TASK-009](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)**: Minijuego Disk Shooter (Disparo a Discos Menguantes).
+- **[TASK-009](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)**: Minijuego Disk Shooter (Disparo a Discos Menguantes) (DONE).
 - **[TASK-010](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta).

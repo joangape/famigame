@@ -44,7 +44,7 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
   - Implementación completa del primer minijuego funcional: **Bomb Dodge (Esquiva la Bomba)** (`src/minigames/bomb_dodge.py`).
   - Verificación exhaustiva de casos límite: desconexión de jugadores a mitad de partida, empates simultáneos, *spamming* de dash/D-pad y saltos temporales (*lag spikes*).
   - 37 tests dedicados en `tests/test_minigames.py` (110 tests totales en la suite).
-- [ ] **[TASK-009: Minijuego Disk Shooter](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)** (TODO):
+- [x] **[TASK-009: Minijuego Disk Shooter](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)** (DONE):
   - Cada jugador controla una retícula en pantalla para disparar a discos menguantes.
 - [ ] **[TASK-010: Minijuego Treadmill Dash](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)** (TODO):
   - Carrera de obstáculos en cinta transportadora con saltos y agachadas.

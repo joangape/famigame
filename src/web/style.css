@@ -632,6 +632,7 @@ body.has-controller-active .app-shell,
   flex-shrink: 0;
 }
 
+#ctrl-pause-btn[hidden],
 #ctrl-fullscreen-btn[hidden],
 #ctrl-role-fullscreen-btn[hidden] {
   display: none !important;

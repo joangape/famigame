@@ -1,5 +1,6 @@
 (() => {
   const STORAGE_KEY = "famigame_nickname";
+  const PLAYER_ID_KEY = "famigame_player_id";
 
   // Navigation screens
   const connectScreen = document.getElementById("connect-screen");
@@ -21,6 +22,7 @@
   const ctrlRoleFullscreenBtn = document.getElementById("ctrl-role-fullscreen-btn");
   const ctrlFullscreenBtn = document.getElementById("ctrl-fullscreen-btn");
   const ctrlPingBtn = document.getElementById("ctrl-ping-btn");
+  const ctrlPauseBtn = document.getElementById("ctrl-pause-btn");
   const ctrlDisconnectBtn = document.getElementById("ctrl-disconnect-btn");
   const ctrlToast = document.getElementById("ctrl-toast");
   const toGamepadBtn = document.getElementById("to-gamepad-btn");
@@ -117,6 +119,7 @@
     resetInputState();
     setElementVisible(ctrlCapitanBadge, false);
     setElementVisible(ctrlFullscreenBtn, false);
+    setElementVisible(ctrlPauseBtn, false);
     setElementVisible(ctrlRoleFullscreenBtn, false);
     if (ctrlRoleBanner) {
       setElementVisible(ctrlRoleBanner, false);
@@ -198,6 +201,7 @@
     const isCap = Boolean(player.is_capitan);
     setElementVisible(ctrlCapitanBadge, isCap);
     setElementVisible(ctrlFullscreenBtn, isCap, "inline-flex");
+    setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
     setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
     if (ctrlRoleBanner) {
       setElementVisible(ctrlRoleBanner, true, "flex");
@@ -499,7 +503,11 @@
       try {
         localStorage.setItem(STORAGE_KEY, name);
       } catch (_) {}
-      socket.send(JSON.stringify({ type: "join", name }));
+      let previousId = null;
+      try {
+        previousId = localStorage.getItem(PLAYER_ID_KEY);
+      } catch (_) {}
+      socket.send(JSON.stringify({ type: "join", name, previous_id: previousId }));
     });
 
     socket.addEventListener("message", (event) => {
@@ -512,11 +520,27 @@
 
       if (data.type === "joined" && data.player) {
         showStatus("");
+        try {
+          localStorage.setItem(PLAYER_ID_KEY, data.player.id);
+        } catch (_) {}
         renderPlayerJoined(data.player);
+      } else if (data.type === "join_rejected") {
+        const rejected = socket;
+        socket = null;
+        showConnectScreen(data.message, true);
+        rejected.close();
+      } else if (data.type === "pause_state") {
+        const messages = {
+          paused: "⏸ Juego en pausa",
+          resumed: "▶ Juego reanudado",
+          unavailable: "No hay ninguna partida en juego",
+        };
+        showToast(messages[data.status] || "", 1200);
       } else if (data.type === "role_update") {
         const isCap = Boolean(data.is_capitan);
         setElementVisible(ctrlCapitanBadge, isCap);
         setElementVisible(ctrlFullscreenBtn, isCap, "inline-flex");
+        setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
         setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
         if (ctrlRoleBanner) {
           setElementVisible(ctrlRoleBanner, true, "flex");
@@ -537,6 +561,8 @@
           pongFeedback.classList.add("is-pop");
         }
         showToast("¡Saludo enviado a la tele! 📺✨", 1000);
+      } else if (data.type === "haptic") {
+        vibrate(data.pattern);
       } else if (data.type === "fullscreen_toggled") {
         showToast("⛶ Pantalla cambiada 📺", 1000);
       } else if (data.type === "error") {
@@ -544,7 +570,9 @@
       }
     });
 
+    const ownSocket = socket;
     socket.addEventListener("close", () => {
+      if (socket !== ownSocket) return;
       socket = null;
       if (intentionalClose) {
         showConnectScreen("Has salido de la partida. ¡Puedes cambiar tu apodo!", false);
@@ -578,6 +606,13 @@
   }
   if (ctrlRoleFullscreenBtn) {
     ctrlRoleFullscreenBtn.addEventListener("click", triggerFullscreenToggle);
+  }
+
+  if (ctrlPauseBtn) {
+    ctrlPauseBtn.addEventListener("click", () => {
+      vibrate(25);
+      sendWs({ type: "pause" });
+    });
   }
 
   function triggerPing() {

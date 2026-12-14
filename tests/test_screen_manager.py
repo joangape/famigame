@@ -52,7 +52,7 @@ def test_start_minigame_sets_minigame_and_transitions_to_intro():
     assert manager.intro_start_time == 10.0
 
 
-def test_update_lobby_auto_transitions_to_intro_when_launching():
+def test_update_lobby_auto_opens_game_select_when_launching():
     manager = HostScreenManager("http://127.0.0.1:8080")
     capitan = Player("p1", 1, "Capitán", PLAYER_COLORS[0], PLAYER_SHAPES[0], 0.0, 0.0, is_capitan=True)
     other = Player("p2", 2, "Jugador 2", PLAYER_COLORS[1], PLAYER_SHAPES[1], 0.0, 0.0, is_capitan=False)
@@ -71,12 +71,10 @@ def test_update_lobby_auto_transitions_to_intro_when_launching():
     manager.update(now=100.3)
     assert manager.state == ScreenState.LOBBY
 
-    # After 0.5s -> transitions to INTRO with default minigame
+    # After 0.5s -> transitions to game selection, nothing chosen yet
     manager.update(now=100.6)
-    assert manager.state == ScreenState.INTRO
-    assert manager.current_minigame is not None
-    assert manager.current_minigame.id in ("demo", "bomb_dodge")
-    assert manager.current_minigame.title in ("¡MINIJUEGO DEMO!", "¡Esquiva la Bomba!")
+    assert manager.state == ScreenState.GAME_SELECT
+    assert manager.current_minigame is None
 
 
 def test_update_progresses_intro_to_countdown_after_duration():
@@ -148,28 +146,14 @@ def test_finish_minigame_transitions_to_results():
     assert manager.leaderboard_renderer.scores[0].player == p1
 
 
-def test_captain_a_on_results_advances_to_next_or_lobby():
+def test_captain_a_on_results_returns_to_game_select():
     manager = HostScreenManager("http://127.0.0.1:8080")
     capitan = Player("p1", 1, "Capitán", PLAYER_COLORS[0], PLAYER_SHAPES[0], 0.0, 0.0, is_capitan=True)
     p2 = Player("p2", 2, "P2", PLAYER_COLORS[1], PLAYER_SHAPES[1], 0.0, 0.0, is_capitan=False)
-    scores = [PlayerScore(capitan, 100, 100), PlayerScore(p2, 50, 50)]
 
-    # Case A: is_final=False and no next minigame queued -> resets to LOBBY
-    manager.next_minigame = None
-    manager.finish_minigame(scores, is_final=False)
-    assert manager.state == ScreenState.RESULTS
-    res = manager.handle_input(capitan, "press", button="a")
-    assert res is True
-    assert manager.state == ScreenState.LOBBY
-
-    # Case B: is_final=False with next_minigame queued -> advances to next minigame INTRO
-    next_game = MinigameInfo("game2", "Juego 2", "Sub", "Inst", "Ctrl")
-    manager.next_minigame = next_game
-    manager.finish_minigame(scores, is_final=False)
-    res = manager.handle_input(capitan, "press", button="a")
-    assert res is True
-    assert manager.state == ScreenState.INTRO
-    assert manager.current_minigame == next_game
+    manager.finish_minigame([PlayerScore(capitan, 100, 100), PlayerScore(p2, 50, 50)])
+    assert manager.handle_input(capitan, "press", button="a") is True
+    assert manager.state == ScreenState.GAME_SELECT
 
 
 def test_captain_a_on_results_advances_to_podium_if_final():
