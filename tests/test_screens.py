@@ -393,3 +393,27 @@ def test_podium_shows_greetings_from_any_player():
         assert frame() != quiet
         player.last_ping_at = -100.0
         assert frame() == quiet
+
+
+def test_results_show_greetings():
+    from src.screens import LeaderboardRenderer, PlayerScore
+    from src.state import Player
+
+    pygame.init()
+    players = [
+        Player(f"p{n}", n, f"J{n}", "#FF5964", "circle", 0.0, -100.0) for n in range(1, 9)
+    ]
+    results = LeaderboardRenderer()
+    results.set_scores([PlayerScore(p, 0, 100 - p.number) for p in players])
+
+    def frame() -> bytes:
+        surface = pygame.Surface((1280, 720))
+        results.render(surface, players, 50.0)
+        return pygame.image.tobytes(surface, "RGB")
+
+    quiet = frame()
+    for player in (players[0], players[7]):
+        player.last_ping_at = 49.8
+        assert frame() != quiet
+        player.last_ping_at = -100.0
+        assert frame() == quiet

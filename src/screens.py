@@ -537,6 +537,25 @@ class PlayerScore:
     rank: int = 1
 
 
+def _greeting(player: Player | None, now: float, scale: float) -> tuple[bool, int]:
+    """Indica si el jugador está saludando y cuánto salta en este fotograma."""
+    if player is None or not 0.0 <= now - player.last_ping_at < 1.2:
+        return False, 0
+    jump = abs(math.sin((now - player.last_ping_at) * math.pi * 3.5)) * 14 * scale
+    return True, int(jump)
+
+
+def _draw_hello_bubble(
+    screen: pygame.Surface, font: pygame.font.Font, center: tuple[int, int], scale: float
+) -> None:
+    text = font.render("¡HOLA!", True, INK_DARK)
+    bubble = text.get_rect(center=center).inflate(int(18 * scale), int(10 * scale))
+    _draw_shadow_card(screen, bubble, fill=ACCENT_YELLOW, radius=int(10 * scale),
+                      shadow_offset=max(1, int(3 * scale)),
+                      border_width=max(1, int(2 * scale)))
+    screen.blit(text, text.get_rect(center=bubble.center))
+
+
 class LeaderboardRenderer:
     def __init__(self) -> None:
         if not pygame.font.get_init():
@@ -649,6 +668,7 @@ class LeaderboardRenderer:
             row_w = card_w - int(32 * scale)
             row_x = card_x + int(16 * scale)
 
+            live = {p.id: p for p in players}
             for i, s in enumerate(visible_scores):
                 row_y = content_top + i * (row_h + row_gap)
                 row_rect = pygame.Rect(row_x, row_y, row_w, row_h)
@@ -698,13 +718,15 @@ class LeaderboardRenderer:
                 avatar_cx = badge_rect.right + int(10 * scale) + avatar_r
                 avatar_cy = row_rect.centery
                 bounce = int(math.sin(now * 3.5 + i * 0.7) * (2 * scale))
+                is_pinging, jump = _greeting(live.get(s.player.id), now, scale)
+                bounce -= jump // 2  # las filas son bajas: salto más corto que en el podio
                 draw_cute_avatar(
                     screen,
                     (avatar_cx, avatar_cy + bounce),
                     avatar_r,
                     s.player.color,
                     s.player.shape,
-                    is_pinging=False,
+                    is_pinging=is_pinging,
                     t=now,
                 )
                 if s.player.is_capitan:
@@ -796,6 +818,15 @@ class LeaderboardRenderer:
                             border_radius=int(bar_h // 2),
                         )
 
+                # Al final de la fila para que la barra de progreso no lo tape.
+                if is_pinging:
+                    _draw_hello_bubble(
+                        screen,
+                        self._font(int(14 * scale)),
+                        (name_rect.right + int(42 * scale), row_rect.centery),
+                        scale,
+                    )
+
         # Footer with Captain prompt ("[A] Continuar")
         foot_w = int(180 * scale)
         foot_h = int(34 * scale)
@@ -851,14 +882,6 @@ class PodiumRenderer:
         for i, s in enumerate(sorted_scores):
             s.rank = i + 1
         self.standings = sorted_scores[:3]
-
-    @staticmethod
-    def _greeting(player: Player | None, now: float, scale: float) -> tuple[bool, int]:
-        """Indica si el jugador está saludando y cuánto salta en este fotograma."""
-        if player is None or not 0.0 <= now - player.last_ping_at < 1.2:
-            return False, 0
-        jump = abs(math.sin((now - player.last_ping_at) * math.pi * 3.5)) * 14 * scale
-        return True, int(jump)
 
     def handle_input(
         self,
@@ -1036,7 +1059,7 @@ class PodiumRenderer:
             bounce_amt = int(math.sin(now * 4.0 + score.rank * 1.5) * (4 * scale))
             avatar_cx = ped_cx
             avatar_cy = ped_top - avatar_r - int(38 * scale) + bounce_amt
-            is_pinging, jump = self._greeting(live.get(score.player.id), now, scale)
+            is_pinging, jump = _greeting(live.get(score.player.id), now, scale)
             avatar_cy -= jump
             if is_pinging:
                 greetings.append((avatar_cx + avatar_r + int(34 * scale), avatar_cy - avatar_r // 2))
@@ -1094,7 +1117,7 @@ class PodiumRenderer:
             column = int((90 + (i // 2 % 2) * 110) * scale)
             x = column if i % 2 == 0 else w - column
             y = ground_y - int((30 + (i // 4) * 120) * scale)
-            is_pinging, jump = self._greeting(player, now, scale)
+            is_pinging, jump = _greeting(player, now, scale)
             y -= jump
             radius = int(28 * scale)
             draw_cute_avatar(screen, (x, y), radius, player.color, player.shape,
@@ -1106,12 +1129,7 @@ class PodiumRenderer:
 
         # Los bocadillos van al final para que nada los tape.
         for center in greetings:
-            text = self._font(int(16 * scale)).render("¡HOLA!", True, INK_DARK)
-            bubble = text.get_rect(center=center).inflate(int(18 * scale), int(10 * scale))
-            _draw_shadow_card(screen, bubble, fill=ACCENT_YELLOW, radius=int(10 * scale),
-                              shadow_offset=max(1, int(3 * scale)),
-                              border_width=max(1, int(2 * scale)))
-            screen.blit(text, text.get_rect(center=bubble.center))
+            _draw_hello_bubble(screen, self._font(int(16 * scale)), center, scale)
 
         # Footer with Captain prompt ("[A] Volver al Lobby")
         foot_w = int(220 * scale)
