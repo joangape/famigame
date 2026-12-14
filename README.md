@@ -218,17 +218,19 @@ python3 harness/harness.py list --status TODO
 python3 harness/harness.py show TASK-003
 ```
 
-Consulta [harness/README.md](file:///Users/josegarces/Coding_projects/famigame/harness/README.md) para más detalles.
+Consulta [harness/README.md](harness/README.md) para más detalles.
 
 ---
 
 ## 🚀 Próximos Pasos (Backlog)
 
-- **[TASK-003](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-003-server-websocket-hub.md)**: Servidor HTTP y Hub de WebSockets (DONE).
-- **[TASK-004](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-004-mobile-dpad-controller.md)**: Mando Web Táctil (D-Pad + Botones A/B) (DONE).
-- **[TASK-005](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-005-host-display-lobby-qr.md)**: Pantalla Host HDMI y Lobby con Código QR (DONE).
-- **[TASK-008](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-008-full-hd-resolution-support.md)**: Soporte y Configuración de Resolución Full HD (1080p) (DONE).
-- **[TASK-011](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-011-sound-effects-engine.md)**: Motor de Sonidos y Efectos de Audio (DONE).
-- **[TASK-006](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)**: Motor y Ciclo de Vida de Minijuegos (DONE).
-- **[TASK-009](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)**: Minijuego Disk Shooter (Disparo a Discos Menguantes) (DONE).
-- **[TASK-010](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta) (implementado, pendiente de prueba con móviles).
+- **[TASK-003](harness/tasks/TASK-003-server-websocket-hub.md)**: Servidor HTTP y Hub de WebSockets (DONE).
+- **[TASK-004](harness/tasks/TASK-004-mobile-dpad-controller.md)**: Mando Web Táctil (D-Pad + Botones A/B) (DONE).
+- **[TASK-005](harness/tasks/TASK-005-host-display-lobby-qr.md)**: Pantalla Host HDMI y Lobby con Código QR (DONE).
+- **[TASK-008](harness/tasks/TASK-008-full-hd-resolution-support.md)**: Soporte y Configuración de Resolución Full HD (1080p) (DONE).
+- **[TASK-011](harness/tasks/TASK-011-sound-effects-engine.md)**: Motor de Sonidos y Efectos de Audio (DONE).
+- **[TASK-006](harness/tasks/TASK-006-minigames-lifecycle-engine.md)**: Motor y Ciclo de Vida de Minijuegos (DONE).
+- **[TASK-009](harness/tasks/TASK-009-minigame-disk-shooter.md)**: Minijuego Disk Shooter (Disparo a Discos Menguantes) (DONE).
+- **[TASK-010](harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta) (DONE).
+- **[TASK-012](harness/tasks/TASK-012-game-select-pause-podium.md)**: Selección de Juego, Pausa y Podio Final (DONE).
+- **[TASK-013](harness/tasks/TASK-013-wifi-hotspot.md)**: Jugar sin red WiFi con punto de acceso propio (IN_PROGRESS, pendiente de probar en Raspberry Pi 3).

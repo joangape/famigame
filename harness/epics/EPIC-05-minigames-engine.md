@@ -1,6 +1,6 @@
 # EPIC-05: Minigames Engine & Initial Minigames
 
-- **Status**: IN_PROGRESS
+- **Status**: DONE
 - **Priority**: P1
 
 ## Descripción
@@ -32,21 +32,21 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
 - Al completar la cuenta atrás (`COUNTDOWN`), el anfitrión inicializa `active_game` a través de `MinigameManager.create_game()`.
 - En el estado `ScreenState.GAME`, el bucle principal invoca `update(dt)` limitando `dt = min(now - last, 0.05)` para evitar *tunneling* o desincronización por caídas de frames en la Raspberry Pi 3.
 - Cuando `active_game.is_finished()` retorna `True`, se transfieren las puntuaciones a `minigame_manager.record_round_scores()` y se conmuta automáticamente a `ScreenState.RESULTS`.
-- Desde `RESULTS`, pulsar [A] rota al siguiente minijuego o conduce a `ScreenState.PODIUM` tras culminar la serie de rondas.
+- Desde `RESULTS`, pulsar [A] vuelve a la selección de juego (`GAME_SELECT`) o conduce a `ScreenState.PODIUM` cuando se han jugado todos los minijuegos.
 
 ---
 
 ## Tareas del Epic
 
-- [x] **[TASK-006: Motor y Ciclo de Vida de Minijuegos](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)** (DONE):
+- [x] **[TASK-006: Motor y Ciclo de Vida de Minijuegos](../tasks/TASK-006-minigames-lifecycle-engine.md)** (DONE):
   - Creación de `BaseMinigame` y `MinigameManager`.
   - Integración completa del ciclo de vida en `HostScreenManager`.
   - Implementación completa del primer minijuego funcional: **Bomb Dodge (Esquiva la Bomba)** (`src/minigames/bomb_dodge.py`).
   - Verificación exhaustiva de casos límite: desconexión de jugadores a mitad de partida, empates simultáneos, *spamming* de dash/D-pad y saltos temporales (*lag spikes*).
   - 37 tests dedicados en `tests/test_minigames.py` (110 tests totales en la suite).
-- [x] **[TASK-009: Minijuego Disk Shooter](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)** (DONE):
+- [x] **[TASK-009: Minijuego Disk Shooter](../tasks/TASK-009-minigame-disk-shooter.md)** (DONE):
   - Cada jugador controla una retícula en pantalla para disparar a discos menguantes.
-- [ ] **[TASK-010: Minijuego Treadmill Dash](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)** (IN_PROGRESS, pendiente de prueba con móviles):
+- [x] **[TASK-010: Minijuego Treadmill Dash](../tasks/TASK-010-minigame-treadmill-dash.md)** (DONE):
   - Carrera de obstáculos en cinta transportadora con saltos y agachadas.
 
 ---
@@ -60,3 +60,13 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
 - **Movimiento y Dash**: Movimiento continuo multidireccional con el D-pad y botón [A] para activar un impulso rápido (*dash*) con tiempo de recarga de 1.5s (indicado mediante un medidor circular en el HUD superior).
 - **Juice y Feedback Audiovisual**: Detonaciones con área de daño radial, sacudida de pantalla (*screen shake*), marco de invulnerabilidad de 1.5s con parpadeo del avatar tras recibir daño y efectos sonoros (`hit`, `explosion`, `jump`) vía `SoundEngine`.
 - **Puntuación**: Escalonada según orden de eliminación y vidas restantes (1º puesto: 100 pts + 10 pts/vida; 2º puesto: 60 pts + 10 pts/vida; 3º puesto: 40 pts; 4º puesto: 20 pts).
+
+### 2. Caza los Discos (Disk Shooter) — `src/minigames/disk_shooter.py`
+- **Mecánica**: cada jugador mueve una retícula con la cruceta y dispara con [A] a discos que rebotan y encogen. El primer acierto se lleva el punto.
+- **Duración**: 45 segundos o 35 discos.
+- **Puntuación**: según el puesto, 100, 60, 40 y 20 puntos.
+
+### 3. Carrera en la Cinta (Treadmill Dash) — `src/minigames/treadmill_dash.py`
+- **Mecánica**: cada jugador corre por su carril, salta cajas con [A] y se agacha bajo vigas con [B]. Un tropiezo aturde y la cinta lo arrastra.
+- **Duración**: gana el primero en llegar a la meta; a los 45 segundos, quien vaya más adelante.
+- **Puntuación**: según el puesto, 100, 60, 40 y 20 puntos.

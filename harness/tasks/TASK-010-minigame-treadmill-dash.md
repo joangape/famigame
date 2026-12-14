@@ -1,6 +1,6 @@
 # TASK-010: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta)
 
-- **Status**: IN_PROGRESS
+- **Status**: DONE
 - **Priority**: P1
 - **Epic**: EPIC-05
 
@@ -49,5 +49,5 @@ Minijuego de carreras y obstáculos en scroll horizontal ("Treadmill Dash"). Tod
 - [x] Marcador de distancia/progreso en pantalla y pantalla de podio final.
 - [x] Pruebas unitarias de física de la cinta, saltos, agachados y condiciones de victoria en `tests/test_minigame_treadmill_dash.py`.
 
-## Pendiente
-- Probar con móviles reales y ajustar ritmo (velocidades, duración del salto, frecuencia de obstáculos).
+## Verificación
+- Probado en móviles reales.
