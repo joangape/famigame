@@ -86,7 +86,7 @@ def test_podium_after_every_game_then_scores_reset(table):
     manager, state, capitan, other = table
     _to_select(manager, state, capitan)
     games = [g.id for g in manager.minigame_manager.get_registered()]
-    assert len(games) == 16
+    assert len(games) == 17
 
     for i, game_id in enumerate(games):
         assert manager.select_renderer.selected_game.id == game_id

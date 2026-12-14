@@ -5,6 +5,7 @@ from src.minigames.bomb_dodge import BOMB_DODGE_INFO, BombDodgeMinigame
 from src.minigames.catcher import CATCHER_INFO, CatcherMinigame
 from src.minigames.coop import TeamResult, coop_scores
 from src.minigames.disk_shooter import DISK_SHOOTER_INFO, DiskShooterMinigame
+from src.minigames.firefighters import FIREFIGHTERS_INFO, FirefightersMinigame
 from src.minigames.fishing import FISHING_INFO, FishingMinigame
 from src.minigames.football import FOOTBALL_INFO, FootballMinigame
 from src.minigames.hot_potato import HOT_POTATO_INFO, HotPotatoMinigame
@@ -57,6 +58,8 @@ __all__ = [
     "coop_scores",
     "MovingDayMinigame",
     "MOVING_DAY_INFO",
+    "FirefightersMinigame",
+    "FIREFIGHTERS_INFO",
 ]
 
 

@@ -25,4 +25,4 @@ La primera tarea que se haga la crea y las demás la reutilizan:
 ## Tareas del Epic
 
 - [ ] **[TASK-026: La Mudanza](../tasks/TASK-026-minigame-moving-day.md)** (IN_PROGRESS): Entre todos hay que llevar un sofá por pasillos estrechos hasta el camión. Solo avanza si empujáis hacia el mismo lado.
-- [ ] **[TASK-027: Bomberos](../tasks/TASK-027-minigame-firefighters.md)** (TODO): El fuego se extiende por una casa. Hay que apagarlo con una cadena de cubos y sacar a las mascotas atrapadas.
+- [ ] **[TASK-027: Bomberos](../tasks/TASK-027-minigame-firefighters.md)** (IN_PROGRESS): El fuego se extiende por una casa. Hay que apagarlo con una cadena de cubos y sacar a las mascotas atrapadas.

@@ -284,6 +284,12 @@ Entre todos hay que llevar un sofá hasta el camión. Manteniendo **[A]** junto 
 
 ---
 
+### Minijuego: Bomberos (cooperativo)
+
+Una casa empieza a arder y el fuego se extiende habitación a habitación; con más jugadores, más deprisa. Con las manos vacías, manteniendo **[A]** junto a una boca de riego se llena un cubo. Con el cubo, **[A]** lo lanza si hay fuego en las dos celdas de delante o, si no, lo pasa al compañero que esté justo delante con las manos vacías (la cadena de cubos, mucho más rápida que ir andando con él). **[B]** coge y suelta mascotas, que hay que llevar a la ambulancia veterinaria antes de que el fuego las alcance y huyan. Pisar fuego fuerte aturde 1 s y hace soltar lo que se lleva. Ganan todos si en 120 s no queda fuego ni mascotas por salvar y se conserva al menos media casa: 1 estrella, 2 si se rescatan todas y 3 si además se salva más del 75 % de la casa. Hay tres casas distintas.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -331,4 +337,4 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-026](harness/tasks/TASK-026-minigame-moving-day.md)**: Minijuego cooperativo La Mudanza (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-027](harness/tasks/TASK-027-minigame-firefighters.md)**: Minijuego cooperativo Bomberos (TODO).
+- **[TASK-027](harness/tasks/TASK-027-minigame-firefighters.md)**: Minijuego cooperativo Bomberos (IN_PROGRESS, pendiente de probar con móviles reales).

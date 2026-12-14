@@ -1,6 +1,6 @@
 # TASK-027: Minijuego Bomberos
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 - **Epic**: EPIC-07
 
@@ -74,9 +74,23 @@ Una casa empieza a arder y el fuego se extiende habitación a habitación. Hay q
 - Desconexiones a mitad de partida sin errores.
 - Render a 720p y 1080p con 2 y 8 jugadores.
 
+## Decisiones tomadas al implementarlo
+- **Casa quemada**: si el fuego se consume solo (o casi), con las mascotas huidas, se cumpliría la condición de victoria sin hacer nada. Por eso, para ganar tiene que quedar al menos el **50 % de la casa intacta**.
+- **Intacta** es la parte inflamable que ni está quemada ni está ardiendo.
+- **Celda mojada**: la que se apaga no puede volver a prender en 6 s. Sin esto, las vecinas la reencienden al momento.
+- **Titulares**: además de los dos previstos, «¡Se acabó el tiempo!» cuando no queda fuego pero faltan mascotas. Sigue sin ser victoria.
+- **Cubo pasado**: puntúa una vez por persona y cubo, para que pasárselo de ida y vuelta no sume.
+- **Focos**: 2 con 2-3 jugadores y 3 con 4 o más, a 8 celdas o más de las bocas, 3,5 de las mascotas y 4 entre sí.
+- **Mascotas**: 3 con 2-3 jugadores, 4 con 4-5 y 5 con 6 o más.
+- **Muebles** sólidos: no se pisan, pero arden y el agua pasa por encima. Las paredes paran el agua.
+- **Boca de riego**: basta con estar al lado, sin mirarla. Al coger una mascota vale cualquier dirección.
+- **Puertas** de una celda: quien las encara un poco descentrado se desliza hasta caber, y los jugadores apenas se frenan entre sí para que no se atasquen.
+- **Fuego**: `p0` de 0,022 (suelo) y 0,06 (muebles) por paso y nivel; aguanta 22 s ardiendo el suelo y 34 s los muebles.
+- **Equilibrio** medido con un autopiloto sin cadena de cubos (32 partidas por caso): gana el 60-70 % de las partidas con 2 jugadores, el 90 % con 3 y casi todas con 5 y 8. Sin tocar nada, se pierde siempre. Falta ajustarlo con gente de verdad.
+
 ## Criterios de Aceptación
-- [ ] Mecánica y fin de partida descritos arriba.
-- [ ] Infraestructura cooperativa de EPIC-07, si no existe ya.
-- [ ] Desconexiones a mitad de partida sin errores.
-- [ ] Pruebas unitarias y render a 720p y 1080p.
+- [x] Mecánica y fin de partida descritos arriba.
+- [x] Infraestructura cooperativa de EPIC-07, si no existe ya.
+- [x] Desconexiones a mitad de partida sin errores.
+- [x] Pruebas unitarias y render a 720p y 1080p.
 - [ ] Probado con móviles reales.
