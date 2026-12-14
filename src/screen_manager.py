@@ -28,6 +28,10 @@ from src.minigames.disk_shooter import (
     DiskShooterMinigame,
 )
 from src.minigames.manager import MinigameManager
+from src.minigames.treadmill_dash import (
+    TREADMILL_DASH_INFO,
+    TreadmillDashMinigame,
+)
 from src.screens import (
     CountdownRenderer,
     GameSelectRenderer,
@@ -93,6 +97,7 @@ class HostScreenManager:
             self.minigame_manager = MinigameManager(sound_engine=self.sound_engine)
             self.minigame_manager.register(BombDodgeMinigame, BOMB_DODGE_INFO)
             self.minigame_manager.register(DiskShooterMinigame, DISK_SHOOTER_INFO)
+            self.minigame_manager.register(TreadmillDashMinigame, TREADMILL_DASH_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():

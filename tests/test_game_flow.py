@@ -89,6 +89,13 @@ def test_podium_after_every_game_then_scores_reset(table):
     _play(manager, state, capitan)
     manager.active_game.elapsed = 999.0
     manager.update(1.1)
+    assert not manager.is_final_round
+    _press(state, capitan)
+    assert manager.select_renderer.selected_game.id == "treadmill_dash"
+
+    _play(manager, state, capitan)
+    manager.active_game.elapsed = 999.0
+    manager.update(1.2)
     assert manager.is_final_round
     _press(state, capitan)
     assert manager.state == ScreenState.PODIUM

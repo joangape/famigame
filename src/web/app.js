@@ -20,7 +20,6 @@
   const ctrlRoleBanner = document.getElementById("ctrl-role-banner");
   const ctrlRoleText = document.getElementById("ctrl-role-text");
   const ctrlRoleFullscreenBtn = document.getElementById("ctrl-role-fullscreen-btn");
-  const ctrlFullscreenBtn = document.getElementById("ctrl-fullscreen-btn");
   const ctrlPingBtn = document.getElementById("ctrl-ping-btn");
   const ctrlPauseBtn = document.getElementById("ctrl-pause-btn");
   const ctrlDisconnectBtn = document.getElementById("ctrl-disconnect-btn");
@@ -171,7 +170,6 @@
     connectBtn.textContent = "¡CONECTARME!";
     resetInputState();
     setElementVisible(ctrlCapitanBadge, false);
-    setElementVisible(ctrlFullscreenBtn, false);
     setElementVisible(ctrlPauseBtn, false);
     setElementVisible(ctrlRoleFullscreenBtn, false);
     if (ctrlRoleBanner) {
@@ -253,13 +251,13 @@
 
     const isCap = Boolean(player.is_capitan);
     setElementVisible(ctrlCapitanBadge, isCap);
-    setElementVisible(ctrlFullscreenBtn, isCap, "inline-flex");
     setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
     setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
     if (ctrlRoleBanner) {
       setElementVisible(ctrlRoleBanner, true, "flex");
       ctrlRoleBanner.classList.toggle("is-capitan", isCap);
       if (ctrlRoleText) {
+        setElementVisible(ctrlRoleText, !isCap, "inline");
         if (isCap) {
           ctrlRoleText.textContent = "👑 Eres el Capitán";
         } else {
@@ -592,13 +590,13 @@
       } else if (data.type === "role_update") {
         const isCap = Boolean(data.is_capitan);
         setElementVisible(ctrlCapitanBadge, isCap);
-        setElementVisible(ctrlFullscreenBtn, isCap, "inline-flex");
         setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
         setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
         if (ctrlRoleBanner) {
           setElementVisible(ctrlRoleBanner, true, "flex");
           ctrlRoleBanner.classList.toggle("is-capitan", isCap);
           if (ctrlRoleText) {
+            setElementVisible(ctrlRoleText, !isCap, "inline");
             if (isCap) {
               ctrlRoleText.textContent = "👑 Eres el Capitán";
               vibrate(30);
@@ -656,9 +654,6 @@
     sendWs({ type: "toggle_fullscreen" });
   }
 
-  if (ctrlFullscreenBtn) {
-    ctrlFullscreenBtn.addEventListener("click", triggerFullscreenToggle);
-  }
   if (ctrlRoleFullscreenBtn) {
     ctrlRoleFullscreenBtn.addEventListener("click", triggerFullscreenToggle);
   }

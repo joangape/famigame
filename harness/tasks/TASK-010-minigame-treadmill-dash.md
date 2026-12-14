@@ -1,6 +1,6 @@
 # TASK-010: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta)
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P1
 - **Epic**: EPIC-05
 
@@ -40,11 +40,14 @@ Minijuego de carreras y obstáculos en scroll horizontal ("Treadmill Dash"). Tod
 - **Vibración háptica**: `navigator.vibrate(15)` al saltar o agacharse, y golpe seco `navigator.vibrate(80)` al tropezar con un obstáculo.
 
 ## Criterios de Aceptación
-- [ ] Clase `TreadmillDashMinigame` implementando la interfaz `BaseMinigame` (`init`, `handle_input`, `update`, `render`, `get_scores`, `is_finished`).
-- [ ] Renderizado de la cinta mecánica animada y avatares de todos los jugadores corriendo en paralelo o carriles asignados.
-- [ ] Generación procedural o por patrones de obstáculos altos y bajos con velocidades acordes al ritmo de juego.
-- [ ] Detección precisa de cajas de colisión para estados en carrera, salto y agachado.
-- [ ] Mecánica de retroceso por cinta al sufrir tropiezo con aturdimiento y animación cómica retro-cute.
-- [ ] Detección del primer jugador en alcanzar el extremo derecho de la pantalla y resolución de ganador.
-- [ ] Marcador de distancia/progreso en pantalla y pantalla de podio final.
-- [ ] Pruebas unitarias de física de la cinta, saltos, agachados y condiciones de victoria en `tests/test_minigame_treadmill_dash.py`.
+- [x] Clase `TreadmillDashMinigame` implementando la interfaz `BaseMinigame` (`init`, `handle_input`, `update`, `render`, `get_scores`, `is_finished`).
+- [x] Renderizado de la cinta mecánica animada y avatares de todos los jugadores corriendo en paralelo o carriles asignados.
+- [x] Generación procedural o por patrones de obstáculos altos y bajos con velocidades acordes al ritmo de juego.
+- [x] Detección precisa de cajas de colisión para estados en carrera, salto y agachado.
+- [x] Mecánica de retroceso por cinta al sufrir tropiezo con aturdimiento y animación cómica retro-cute.
+- [x] Detección del primer jugador en alcanzar el extremo derecho de la pantalla y resolución de ganador.
+- [x] Marcador de distancia/progreso en pantalla y pantalla de podio final.
+- [x] Pruebas unitarias de física de la cinta, saltos, agachados y condiciones de victoria en `tests/test_minigame_treadmill_dash.py`.
+
+## Pendiente
+- Probar con móviles reales y ajustar ritmo (velocidades, duración del salto, frecuencia de obstáculos).

@@ -172,6 +172,12 @@ Cada jugador mueve una retícula de su color con el D-Pad y dispara con **[A]** 
 
 ---
 
+### Minijuego: Carrera en la Cinta (Treadmill Dash)
+
+Cada jugador corre por su carril sobre una cinta que va hacia atrás y avanza poco a poco hacia la meta. **[A]** (o Arriba) salta las cajas y **[B]** (o Abajo) agacha bajo las vigas. Un tropiezo aturde 1 segundo, durante el que la cinta arrastra al jugador y su móvil vibra. Gana el primero en llegar; a los 45 segundos, quien vaya más adelante.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -203,4 +209,4 @@ Consulta [harness/README.md](file:///Users/josegarces/Coding_projects/famigame/h
 - **[TASK-011](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-011-sound-effects-engine.md)**: Motor de Sonidos y Efectos de Audio (DONE).
 - **[TASK-006](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-006-minigames-lifecycle-engine.md)**: Motor y Ciclo de Vida de Minijuegos (DONE).
 - **[TASK-009](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)**: Minijuego Disk Shooter (Disparo a Discos Menguantes) (DONE).
-- **[TASK-010](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta).
+- **[TASK-010](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta) (implementado, pendiente de prueba con móviles).

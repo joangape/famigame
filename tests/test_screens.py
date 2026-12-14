@@ -369,3 +369,27 @@ def test_podium_captain_input():
     assert podium.handle_input(regular, action="press", button="a") is False
     assert podium.handle_input(captain, action="direction_change", direction="down") is False
 
+
+
+def test_podium_shows_greetings_from_any_player():
+    from src.screens import PlayerScore, PodiumRenderer
+    from src.state import Player
+
+    pygame.init()
+    players = [
+        Player(f"p{n}", n, f"J{n}", "#FF5964", "circle", 0.0, -100.0) for n in range(1, 6)
+    ]
+    podium = PodiumRenderer()
+    podium.set_standings([PlayerScore(p, 0, 100 - p.number) for p in players])
+
+    def frame() -> bytes:
+        surface = pygame.Surface((1280, 720))
+        podium.render(surface, players, 50.0)
+        return pygame.image.tobytes(surface, "RGB")
+
+    quiet = frame()
+    for player in (players[0], players[4]):  # campeón y alguien fuera del podio
+        player.last_ping_at = 49.8
+        assert frame() != quiet
+        player.last_ping_at = -100.0
+        assert frame() == quiet

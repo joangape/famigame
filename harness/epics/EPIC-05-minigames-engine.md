@@ -46,7 +46,7 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
   - 37 tests dedicados en `tests/test_minigames.py` (110 tests totales en la suite).
 - [x] **[TASK-009: Minijuego Disk Shooter](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-009-minigame-disk-shooter.md)** (DONE):
   - Cada jugador controla una retícula en pantalla para disparar a discos menguantes.
-- [ ] **[TASK-010: Minijuego Treadmill Dash](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)** (TODO):
+- [ ] **[TASK-010: Minijuego Treadmill Dash](file:///Users/josegarces/Coding_projects/famigame/harness/tasks/TASK-010-minigame-treadmill-dash.md)** (IN_PROGRESS, pendiente de prueba con móviles):
   - Carrera de obstáculos en cinta transportadora con saltos y agachadas.
 
 ---

@@ -608,10 +608,18 @@ body.has-controller-active .app-shell,
   text-overflow: ellipsis;
 }
 
-#ctrl-role-fullscreen-btn {
+.ctrl-capitan-actions {
+  display: flex;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+/* .retro-btn ocupa el 100% por defecto: aquí cada botón mide lo que su texto. */
+.ctrl-capitan-actions .btn-pill {
+  width: auto;
   padding: 4px 10px;
   font-size: 0.78rem;
+  border-width: 2px;
   box-shadow: 0 2px 0 var(--ink);
 }
 
@@ -633,7 +641,6 @@ body.has-controller-active .app-shell,
 }
 
 #ctrl-pause-btn[hidden],
-#ctrl-fullscreen-btn[hidden],
 #ctrl-role-fullscreen-btn[hidden] {
   display: none !important;
 }
@@ -865,7 +872,7 @@ body.has-controller-active .app-shell,
   }
 
   .ctrl-name {
-    max-width: 70px;
+    max-width: 120px;
     font-size: 0.85rem;
   }
 
@@ -883,7 +890,7 @@ body.has-controller-active .app-shell,
     font-size: 0.8rem;
   }
 
-  #ctrl-role-fullscreen-btn {
+  .ctrl-capitan-actions .btn-pill {
     padding: 3px 8px;
     font-size: 0.74rem;
   }
@@ -891,7 +898,7 @@ body.has-controller-active .app-shell,
 
 @media (max-width: 360px) {
   .ctrl-name {
-    max-width: 50px;
+    max-width: 120px;
   }
 
   .btn-pill {

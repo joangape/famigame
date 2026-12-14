@@ -263,11 +263,12 @@ async def test_static_assets_serving_and_gamepad_dom():
         assert 'id="dpad"' in html
         assert 'id="btn-a"' in html
         assert 'id="btn-b"' in html
-        assert 'id="ctrl-fullscreen-btn"' in html
+        assert 'id="ctrl-fullscreen-btn"' not in html
+        assert 'id="ctrl-pause-btn"' in html
         assert 'id="ctrl-role-fullscreen-btn"' in html
         assert 'id="ctrl-role-text"' in html
-        assert 'href="/style.css?v=3"' in html
-        assert 'src="/app.js?v=3"' in html
+        assert 'href="/style.css?v=4"' in html
+        assert 'src="/app.js?v=4"' in html
         assert "⛶" in html
         assert 'id="ctrl-ping-btn"' in html
         assert 'id="ctrl-disconnect-btn"' in html
@@ -285,7 +286,7 @@ async def test_static_assets_serving_and_gamepad_dom():
         assert "calculateDpadDirection" in js
         assert "has-controller-active" in js
         assert "role_update" in js
-        assert "ctrlFullscreenBtn" in js
+        assert "ctrlRoleFullscreenBtn" in js
         assert "ctrlRoleFullscreenBtn" in js
         assert "setElementVisible" in js
         assert "toggle_fullscreen" in js

@@ -118,14 +118,14 @@
 **Description:** Implementar el minijuego de carreras horizontales sobre cinta transportadora. Los avatares de todos los jugadores corren hacia adelante sobre una cinta mecánica móvil. Aparecen obstáculos altos (evitados agachándose con B o D-Pad Abajo) y bajos (evitados saltando con A o D-Pad Arriba). Los jugadores corren ligeramente más rápido que la cinta. El primer jugador en alcanzar el extremo derecho de la pantalla gana.
 
 **Acceptance criteria:**
-- [ ] Cinta transportadora con scroll de superficie animado y velocidad constante $V_{cinta}$.
-- [ ] Avatares con velocidad base $V_{jugador} > V_{cinta}$, permitiendo avance neto hacia la derecha.
-- [ ] Obstáculos dinámicos procedurales: bajos (saltar con botón A) y altos (agacharse con botón B).
-- [ ] Aturdimiento temporal con estrellitas al tropezar con obstáculos, arrastrando al jugador hacia atrás por la cinta.
-- [ ] Condición de victoria al alcanzar el margen derecho de la pantalla con marcador y pantalla de podio.
+- [x] Cinta transportadora con scroll de superficie animado y velocidad constante $V_{cinta}$.
+- [x] Avatares con velocidad base $V_{jugador} > V_{cinta}$, permitiendo avance neto hacia la derecha.
+- [x] Obstáculos dinámicos procedurales: bajos (saltar con botón A) y altos (agacharse con botón B).
+- [x] Aturdimiento temporal con estrellitas al tropezar con obstáculos, arrastrando al jugador hacia atrás por la cinta.
+- [x] Condición de victoria al alcanzar el margen derecho de la pantalla con marcador y pantalla de podio.
 
 **Verification:**
-- [ ] Tests unitarios de física de cinta, saltos, agachados y condiciones de victoria en `tests/test_minigame_treadmill_dash.py`.
+- [x] Tests unitarios de física de cinta, saltos, agachados y condiciones de victoria en `tests/test_minigame_treadmill_dash.py`.
 
 
 
