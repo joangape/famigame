@@ -236,6 +236,10 @@ Un jugador al azar lleva una bomba con una mecha oculta de 10 a 20 s y se la pas
 
 Los jugadores se empujan dentro de un ring circular y quien tiene el centro fuera queda eliminado. Con la cruceta se mueven con inercia, **[A]** embiste hacia la última dirección (recarga de 1,5 s) y **[B]** planta al jugador durante 0,8 s: no se puede mover, pero pesa el triple (recarga de 2,5 s). Los choques rebotan y quien va más rápido empuja más. Desde los 30 s el ring encoge hasta desaparecer. El móvil suena en cada choque y vibra al caer. Gana el último dentro; puntos por orden de eliminación: 100, 60, 40 y 20.
 
+### Minijuego: Reflejos
+
+Son 8 rondas: tras una espera al azar (de 1,5 a 5 s) la tele muestra **A**, **B** o una flecha, y gana la ronda quien antes pulse eso. Quien se adelanta o se equivoca queda fuera de la ronda (suena `hit` en su móvil), y dos veces sale una **✕** trampa en la que no hay que pulsar nada. Para que el Wi-Fi no decida, el servidor mide el ping de cada móvil (mensaje `ping_rtt`) y descuenta medio viaje de su tiempo, hasta 100 ms. Tras cada ronda se ven los tiempos de todos y el móvil ganador vibra. Gana quien más rondas acumula (a igualdad, el mejor tiempo medio); puntos: 100, 60, 40 y 20.
+
 ---
 
 ## 📋 Sistema Embebido de Gestión (Harness)
@@ -278,7 +282,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (TODO).
+- **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (TODO).
 - **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (TODO).
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (TODO).

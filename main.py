@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     manager.roster_lock_listener = state.set_roster_locked
     state.set_pause_listener(manager.toggle_pause)
     manager.sound_listener = state.send_sound
+    manager.ping_listener = state.send_ping_rtt
 
     def _on_player_event(event_type: str, player: Player) -> None:
         sound_engine.play(event_type)

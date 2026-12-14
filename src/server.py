@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 from pathlib import Path
 import re
 import socket
 import subprocess
 import threading
+import time
 
 import aiohttp
 from aiohttp import WSMsgType, web
 
 from src.state import LobbyState, Player
+
+# Cada medida de retardo son varios pings seguidos, para descartar los picos.
+PING_BURST = 3
+PING_SPACING = 0.1
+# Un eco más lento que esto no sirve como medida.
+PING_TIMEOUT = 2.0
 
 _IGNORED_IFACE_PREFIXES = (
     "lo",
@@ -160,6 +168,27 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                 except Exception:
                     pass
 
+    ping_ids = itertools.count(1)
+    # Pings sin contestar de cada conexión: id -> instante de envío.
+    pending_pings: dict[web.WebSocketResponse, dict[int, float]] = {}
+
+    async def probe_rtt(player_id: str) -> None:
+        for _ in range(PING_BURST):
+            for ws_conn, player in list(active_connections.items()):
+                if player.id != player_id or ws_conn.closed:
+                    continue
+                now = time.monotonic()
+                pending = pending_pings.setdefault(ws_conn, {})
+                for old in [i for i, sent in pending.items() if now - sent > PING_TIMEOUT]:
+                    del pending[old]
+                ping_id = next(ping_ids)
+                pending[ping_id] = now
+                try:
+                    await ws_conn.send_json({"type": "ping_rtt", "id": ping_id})
+                except Exception:
+                    pass
+            await asyncio.sleep(PING_SPACING)
+
     async def register_feedback(_app: web.Application) -> None:
         loop = asyncio.get_running_loop()
 
@@ -172,6 +201,9 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
         )
         state.set_sound_listener(
             lambda player_id, name: _push(player_id, {"type": "sfx", "name": name})
+        )
+        state.set_ping_listener(
+            lambda player_id: asyncio.run_coroutine_threadsafe(probe_rtt(player_id), loop)
         )
 
     app.on_startup.append(register_feedback)
@@ -218,6 +250,15 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                         await ws.send_json(
                             {"type": "pong", "player_id": current_player.id}
                         )
+                    elif msg_type == "ping_rtt" and current_player is not None:
+                        # Eco de probe_rtt: el tiempo lo mide el servidor.
+                        ping_id = msg_data.get("id")
+                        if isinstance(ping_id, int):
+                            sent_at = pending_pings.get(ws, {}).pop(ping_id, None)
+                            if sent_at is not None:
+                                rtt = time.monotonic() - sent_at
+                                if rtt <= PING_TIMEOUT:
+                                    state.record_rtt(current_player.id, rtt)
                     elif msg_type == "pause" and current_player is not None:
                         status = state.trigger_pause(current_player.id)
                         if status == "forbidden":
@@ -253,6 +294,7 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                     break
         finally:
             active_connections.pop(ws, None)
+            pending_pings.pop(ws, None)
             if current_player is not None:
                 state.remove_player(current_player.id)
                 await broadcast_roles()

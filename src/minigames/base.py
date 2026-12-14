@@ -51,6 +51,12 @@ class BaseMinigame(abc.ABC):
         """
         pass
 
+    def on_pause(self) -> None:
+        """El juego entra en pausa. Las entradas pueden seguir llegando."""
+
+    def on_resume(self) -> None:
+        """El juego sale de la pausa."""
+
     def drain_haptics(self) -> list[tuple[str, list[int]]]:
         """
         Entrega y vacía las vibraciones pendientes como pares (player_id, patrón en ms).

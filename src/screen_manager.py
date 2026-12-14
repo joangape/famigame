@@ -31,6 +31,7 @@ from src.minigames.football import FOOTBALL_INFO, FootballMinigame
 from src.minigames.hot_potato import HOT_POTATO_INFO, HotPotatoMinigame
 from src.minigames.manager import MinigameManager
 from src.minigames.paint_floor import PAINT_FLOOR_INFO, PaintFloorMinigame
+from src.minigames.reflexes import REFLEXES_INFO, ReflexesMinigame
 from src.minigames.sinking_floor import SINKING_FLOOR_INFO, SinkingFloorMinigame
 from src.minigames.sumo import SUMO_INFO, SumoMinigame
 from src.minigames.tank_battle import TANK_BATTLE_INFO, TankBattleMinigame
@@ -113,6 +114,7 @@ class HostScreenManager:
             self.minigame_manager.register(PaintFloorMinigame, PAINT_FLOOR_INFO)
             self.minigame_manager.register(HotPotatoMinigame, HOT_POTATO_INFO)
             self.minigame_manager.register(SumoMinigame, SUMO_INFO)
+            self.minigame_manager.register(ReflexesMinigame, REFLEXES_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():
@@ -148,6 +150,7 @@ class HostScreenManager:
         self.active_game: object | None = None
         self.haptic_listener: Callable[[str, list[int]], None] | None = None
         self.sound_listener: Callable[[str, str], None] | None = None
+        self.ping_listener: Callable[[str], None] | None = None
         self._last_update_time: float = time.time()
 
     def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
@@ -199,6 +202,9 @@ class HostScreenManager:
             self.paused = True
             self._paused_at = time.time()
             self.pause_renderer.reset()
+        hook = getattr(self.active_game, "on_pause" if self.paused else "on_resume", None)
+        if hook is not None:
+            hook()
         self.sound_engine.play("click")
         return self.paused
 
@@ -360,6 +366,10 @@ class HostScreenManager:
                     for player_id, name in self.active_game.drain_sounds():
                         if self.sound_listener is not None:
                             self.sound_listener(player_id, name)
+                if hasattr(self.active_game, "drain_pings"):
+                    for player_id in self.active_game.drain_pings():
+                        if self.ping_listener is not None:
+                            self.ping_listener(player_id)
                 if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
                     self._complete_round()
 

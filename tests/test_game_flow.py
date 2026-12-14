@@ -75,8 +75,8 @@ def test_roster_is_locked_until_back_to_lobby(table):
 def _finish(game) -> None:
     if hasattr(game, "goals"):
         game.goals["left"] = 3  # el fútbol termina por goles, no por tiempo
-    elif any(hasattr(game, attr) for attr in ("tanks", "holder_id", "wrestlers")):
-        for player in game.players[1:]:  # tanques, patata y sumo: queda uno
+    elif any(hasattr(game, attr) for attr in ("tanks", "holder_id", "wrestlers", "reactors")):
+        for player in game.players[1:]:  # tanques, patata, sumo y reflejos: queda uno
             game.disconnect_player(player.id)
     else:
         game.elapsed = 999.0
@@ -86,7 +86,7 @@ def test_podium_after_every_game_then_scores_reset(table):
     manager, state, capitan, other = table
     _to_select(manager, state, capitan)
     games = [g.id for g in manager.minigame_manager.get_registered()]
-    assert len(games) == 9
+    assert len(games) == 10
 
     for i, game_id in enumerate(games):
         assert manager.select_renderer.selected_game.id == game_id

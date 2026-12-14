@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import threading
 import time
@@ -19,6 +20,8 @@ PLAYER_COLORS = [
     "#FF6B9D",
 ]
 PLAYER_SHAPES = ["circle", "square", "triangle", "star", "diamond", "drop"]
+# Medidas de ping que se recuerdan; vale la menor, la menos afectada por picos.
+RTT_SAMPLES = 8
 
 
 @dataclass
@@ -32,6 +35,7 @@ class Player:
     last_ping_at: float
     is_capitan: bool = False
     last_input_at: float = 0.0
+    rtt: float | None = None  # ida y vuelta al móvil en segundos, medida por el servidor
     input_state: dict = field(
         default_factory=lambda: {
             "direction": "none",
@@ -70,6 +74,8 @@ class LobbyState:
         self._roster_locked = False
         self._away: dict[str, Player] = {}
         self._sound_listener: Callable[[str, str], None] | None = None
+        self._ping_listener: Callable[[str], None] | None = None
+        self._rtt_samples: dict[str, deque[float]] = {}
 
     def _recalculate_capitan_locked(self) -> None:
         if not self._players:
@@ -170,6 +176,34 @@ class LobbyState:
             return False
         return True
 
+    def set_ping_listener(self, callback: Callable[[str], None] | None) -> None:
+        with self._lock:
+            self._ping_listener = callback
+
+    def send_ping_rtt(self, player_id: str) -> bool:
+        """Pide medir el retardo del móvil de un jugador. Retorna False si no se puede."""
+        with self._lock:
+            if player_id not in self._players:
+                return False
+            listener = self._ping_listener
+
+        if listener is None:
+            return False
+        try:
+            listener(player_id)
+        except Exception:
+            return False
+        return True
+
+    def record_rtt(self, player_id: str, rtt: float) -> None:
+        with self._lock:
+            player = self._players.get(player_id)
+            if player is None:
+                return
+            samples = self._rtt_samples.setdefault(player_id, deque(maxlen=RTT_SAMPLES))
+            samples.append(rtt)
+            player.rtt = min(samples)
+
     def set_pause_listener(self, callback: Callable[[], bool | None] | None) -> None:
         with self._lock:
             self._pause_listener = callback
@@ -203,6 +237,9 @@ class LobbyState:
         del self._away[player.id]
         player.input_state = {"direction": "none", "buttons": {"a": False, "b": False}}
         player.last_ping_at = time.time()
+        # Puede volver por otra red: el retardo se mide de nuevo.
+        player.rtt = None
+        self._rtt_samples.pop(player.id, None)
         self._players[player.id] = player
         self._recalculate_capitan_locked()
         return player

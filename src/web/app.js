@@ -612,6 +612,9 @@
           pongFeedback.classList.add("is-pop");
         }
         showToast("¡Saludo enviado a la tele! 📺✨", 1000);
+      } else if (data.type === "ping_rtt") {
+        // Eco inmediato: la tele mide así el retardo de este móvil.
+        sendWs({ type: "ping_rtt", id: data.id });
       } else if (data.type === "haptic") {
         vibrate(data.pattern);
       } else if (data.type === "sfx") {
