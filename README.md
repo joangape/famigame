@@ -232,6 +232,12 @@ Un jugador al azar lleva una bomba con una mecha oculta de 10 a 20 s y se la pas
 
 ---
 
+### Minijuego: Sumo en la Plataforma
+
+Los jugadores se empujan dentro de un ring circular y quien tiene el centro fuera queda eliminado. Con la cruceta se mueven con inercia, **[A]** embiste hacia la última dirección (recarga de 1,5 s) y **[B]** planta al jugador durante 0,8 s: no se puede mover, pero pesa el triple (recarga de 2,5 s). Los choques rebotan y quien va más rápido empuja más. Desde los 30 s el ring encoge hasta desaparecer. El móvil suena en cada choque y vibra al caer. Gana el último dentro; puntos por orden de eliminación: 100, 60, 40 y 20.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -271,7 +277,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-016](harness/tasks/TASK-016-minigame-sinking-floor.md)**: Minijuego Suelo que se Hunde (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (TODO).
+- **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (TODO).
 - **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (TODO).
 - **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (TODO).
