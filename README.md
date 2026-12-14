@@ -266,6 +266,12 @@ Una zona circular aparece en la arena y salta a otro sitio cada 8 s; 2 s antes s
 
 ---
 
+### Minijuego: Pesca
+
+Cada jugador pesca desde su muelle en un estanque común: con la cruceta mueve la caña y manteniendo **[A]** carga el lanzamiento (cuanto más, más hondo). Cuando un pez muerde, el móvil vibra y suena, y hay 0,5 s para pulsar **[A]** (más medio ping, hasta 100 ms, como en Reflejos); pulsar sin picada espanta a los peces durante 1,5 s. Se recoge a golpes de **[A]**: si la tensión llega al máximo se rompe el sedal, y **[B]** lo afloja a cambio de perder algo de recogida. Esperando, **[B]** saca el anzuelo para lanzar de nuevo. Pez pequeño 1, mediano 3, grande 6 y bota 0; los grandes nadan más hondo. A los 90 s gana quien tiene más puntos: 100, 60, 40 y 20 puntos de torneo (0 para quien no haya puntuado). Quien se desconecta queda el último sin puntos.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -311,4 +317,4 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (TODO).
+- **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (IN_PROGRESS, pendiente de probar con móviles reales).

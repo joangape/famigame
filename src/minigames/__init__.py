@@ -4,6 +4,7 @@ from src.minigames.base import BaseMinigame
 from src.minigames.bomb_dodge import BOMB_DODGE_INFO, BombDodgeMinigame
 from src.minigames.catcher import CATCHER_INFO, CatcherMinigame
 from src.minigames.disk_shooter import DISK_SHOOTER_INFO, DiskShooterMinigame
+from src.minigames.fishing import FISHING_INFO, FishingMinigame
 from src.minigames.football import FOOTBALL_INFO, FootballMinigame
 from src.minigames.hot_potato import HOT_POTATO_INFO, HotPotatoMinigame
 from src.minigames.king_of_the_hill import KING_OF_THE_HILL_INFO, KingOfTheHillMinigame
@@ -48,6 +49,8 @@ __all__ = [
     "MEMORY_RACE_INFO",
     "KingOfTheHillMinigame",
     "KING_OF_THE_HILL_INFO",
+    "FishingMinigame",
+    "FISHING_INFO",
 ]
 
 

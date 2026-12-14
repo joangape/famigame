@@ -1,6 +1,6 @@
 # TASK-025: Minijuego Pesca
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 - **Epic**: EPIC-06
 
@@ -33,7 +33,7 @@ Cada jugador lanza el anzuelo y lo recoge en el momento justo para pescar. Los p
 - Ajustar `tests/test_game_flow.py`, que recorre todos los juegos registrados hasta el podio.
 
 ## Criterios de Aceptación
-- [ ] Mecánica y fin de partida descritos arriba.
-- [ ] Desconexiones a mitad de partida sin errores.
-- [ ] Pruebas unitarias y render a 720p y 1080p.
+- [x] Mecánica y fin de partida descritos arriba.
+- [x] Desconexiones a mitad de partida sin errores.
+- [x] Pruebas unitarias y render a 720p y 1080p.
 - [ ] Probado con móviles reales.
