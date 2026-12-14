@@ -181,3 +181,12 @@ def test_render_eight_players(size):
     g.disconnect_player("p8")
     _run(g, 0.3)
     g.render(pygame.Surface(size), players, 1.0)
+
+
+def test_spawns_never_crowd_on_many_maps():
+    g = _game(8)
+    for seed in range(600):
+        g.set_map(tb.generate_walls(random.Random(seed)))
+        tanks = list(g.tanks.values())
+        gaps = [math.hypot(a.x - b.x, a.y - b.y) for i, a in enumerate(tanks) for b in tanks[i + 1:]]
+        assert min(gaps) > 3 * tb.CELL, seed

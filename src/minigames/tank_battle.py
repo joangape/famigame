@@ -211,7 +211,9 @@ class TankBattleMinigame(BaseMinigame):
         corners = [(1, 1), (COLS - 2, ROWS - 2), (COLS - 2, 1), (1, ROWS - 2)]
         chosen: list[tuple[int, int]] = []
         for corner in corners[: min(count, len(corners))]:
-            chosen.append(min(candidates, key=lambda cell: math.dist(cell, corner)))
+            # Con paredes junto a dos esquinas, ambas podían caer en la misma celda.
+            apart = [c for c in candidates if all(math.dist(c, o) > 4 for o in chosen)]
+            chosen.append(min(apart or candidates, key=lambda cell: math.dist(cell, corner)))
         while len(chosen) < count:
             chosen.append(max(candidates, key=lambda cell: min(math.dist(cell, o) for o in chosen)))
         return [_cell_rect(cell).center for cell in chosen]
