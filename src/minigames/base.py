@@ -51,6 +51,20 @@ class BaseMinigame(abc.ABC):
         """
         pass
 
+    def drain_haptics(self) -> list[tuple[str, list[int]]]:
+        """
+        Entrega y vacía las vibraciones pendientes como pares (player_id, patrón en ms).
+        Los minijuegos sin vibración propia no necesitan sobrescribirlo.
+        """
+        return []
+
+    def drain_sounds(self) -> list[tuple[str, str]]:
+        """
+        Entrega y vacía los sonidos de mando pendientes como pares (player_id, nombre).
+        Los minijuegos sin sonidos en el móvil no necesitan sobrescribirlo.
+        """
+        return []
+
     @abc.abstractmethod
     def update(self, dt: float) -> None:
         """

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import Enum
 import time
+from typing import Callable
 import pygame
 
 from src.audio import SoundEngine, get_sound_engine
@@ -97,6 +98,8 @@ class HostScreenManager:
         self._screen_size: tuple[int, int] = (1280, 720)
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
         self.active_game: object | None = None
+        self.haptic_listener: Callable[[str, list[int]], None] | None = None
+        self.sound_listener: Callable[[str, str], None] | None = None
         self._last_update_time: float = time.time()
 
     def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
@@ -234,6 +237,14 @@ class HostScreenManager:
             if self.active_game is not None:
                 if hasattr(self.active_game, "update"):
                     self.active_game.update(dt)
+                if hasattr(self.active_game, "drain_haptics"):
+                    for player_id, pattern in self.active_game.drain_haptics():
+                        if self.haptic_listener is not None:
+                            self.haptic_listener(player_id, pattern)
+                if hasattr(self.active_game, "drain_sounds"):
+                    for player_id, name in self.active_game.drain_sounds():
+                        if self.sound_listener is not None:
+                            self.sound_listener(player_id, name)
                 if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
                     scores = (
                         self.active_game.get_scores()

@@ -152,6 +152,30 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                 except Exception:
                     pass
 
+    async def send_to_player(player_id: str, payload: dict) -> None:
+        for ws_conn, player in list(active_connections.items()):
+            if player.id == player_id and not ws_conn.closed:
+                try:
+                    await ws_conn.send_json(payload)
+                except Exception:
+                    pass
+
+    async def register_feedback(_app: web.Application) -> None:
+        loop = asyncio.get_running_loop()
+
+        def _push(player_id: str, payload: dict) -> None:
+            # Se llama desde el hilo del juego; el envío ocurre en el del servidor.
+            asyncio.run_coroutine_threadsafe(send_to_player(player_id, payload), loop)
+
+        state.set_haptic_listener(
+            lambda player_id, pattern: _push(player_id, {"type": "haptic", "pattern": pattern})
+        )
+        state.set_sound_listener(
+            lambda player_id, name: _push(player_id, {"type": "sfx", "name": name})
+        )
+
+    app.on_startup.append(register_feedback)
+
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=15.0)
         await ws.prepare(request)

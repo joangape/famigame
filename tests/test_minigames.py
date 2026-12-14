@@ -11,6 +11,7 @@ if str(ROOT_DIR) not in sys.path:
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
+import math
 import pytest
 import pygame
 
@@ -557,6 +558,7 @@ def test_bomb_dodge_continuous_movement_and_arena_clamping():
     assert st1.x == pytest.approx(stopped_x)
 
     # Move right continuously until hitting wall - must be clamped at wall
+    game.players_state["p2"].y = game.arena_rect.top  # Fuera del camino
     game.handle_input(p1, "direction", direction="right")
     for _ in range(50):
         game.update(0.1)
@@ -1478,3 +1480,126 @@ def test_lag_spike_dt_clamping():
 
 
 
+
+
+def _collision_game(n: int = 2):
+    from src.minigames.bomb_dodge import BombDodgeMinigame, BOMB_DODGE_INFO
+
+    engine = SoundEngine(auto_init=False)
+    engine.play = lambda name: None
+    players = [_create_test_player(f"p{i}", i) for i in range(1, n + 1)]
+    game = BombDodgeMinigame(
+        BOMB_DODGE_INFO, players, screen_size=(1280, 720), sound_engine=engine
+    )
+    game.spawn_bomb = lambda *args, **kwargs: None  # Sin bombas aleatorias
+    return game, players
+
+
+def _place(game, player_id: str, x: float, y: float):
+    st = game.players_state[player_id]
+    st.x, st.y = float(x), float(y)
+    return st
+
+
+def _gap(a, b) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y) - a.radius - b.radius
+
+
+def test_bomb_dodge_life_lost_sends_haptic_and_sound_to_that_player_only():
+    game, _ = _collision_game()
+    st = game.players_state["p1"]
+    type(game).spawn_bomb(game, x=st.x, y=st.y, fall_duration=0.05, blast_radius=50.0)
+    game.update(0.05)
+
+    assert st.lives == 2
+    assert [player_id for player_id, _ in game.drain_haptics()] == ["p1"]
+    assert game.drain_sounds() == [("p1", "hit")]
+    assert game.drain_haptics() == []
+
+
+def test_bomb_dodge_player_cannot_push_another_and_bump_sounds_once():
+    game, players = _collision_game()
+    cx, cy = game.arena_rect.center
+    a = _place(game, "p1", cx - 100, cy)
+    b = _place(game, "p2", cx, cy)
+    game.handle_input(players[0], "direction_change", direction="right")
+
+    for _ in range(40):
+        game.update(0.05)
+
+    assert (b.x, b.y) == (float(cx), float(cy))
+    assert _gap(a, b) == pytest.approx(0.0, abs=1e-6)
+    assert sorted(game.drain_sounds()) == [("p1", "bump"), ("p2", "bump")]
+
+    # Separarse y volver a chocar suena de nuevo
+    game.handle_input(players[0], "direction_change", direction="left")
+    for _ in range(8):
+        game.update(0.05)
+    game.handle_input(players[0], "direction_change", direction="right")
+    for _ in range(10):
+        game.update(0.05)
+    assert len(game.drain_sounds()) == 2
+
+
+def test_bomb_dodge_dash_stops_at_other_player():
+    game, players = _collision_game()
+    cx, cy = game.arena_rect.center
+    a = _place(game, "p1", cx - 70, cy)
+    b = _place(game, "p2", cx, cy)
+    a.last_facing_direction = "right"
+
+    assert game.handle_input(players[0], "press", button="a")
+
+    assert a.x < b.x
+    assert _gap(a, b) == pytest.approx(0.0, abs=1e-6)
+    assert b.x == float(cx)
+
+
+def test_bomb_dodge_off_center_collision_slides_around():
+    game, players = _collision_game()
+    cx, cy = game.arena_rect.center
+    a = _place(game, "p1", cx - 100, cy - 20)
+    b = _place(game, "p2", cx, cy)
+    game.handle_input(players[0], "direction_change", direction="right")
+
+    for _ in range(40):
+        game.update(0.05)
+        assert _gap(a, b) >= -1e-6
+
+    assert a.x > b.x
+    assert (b.x, b.y) == (float(cx), float(cy))
+
+
+def test_bomb_dodge_eliminated_player_does_not_block():
+    game, players = _collision_game(3)
+    cx, cy = game.arena_rect.center
+    a = _place(game, "p1", cx - 100, cy)
+    b = _place(game, "p2", cx, cy)
+    b.lives = 0
+    game.handle_input(players[0], "direction_change", direction="right")
+
+    for _ in range(20):
+        game.update(0.05)
+
+    assert a.x > b.x
+    assert game.drain_sounds() == []
+
+
+def test_bomb_dodge_crowd_never_overlaps():
+    import random
+
+    game, players = _collision_game(8)
+    rng = random.Random(7)
+    directions = ["up", "down", "left", "right", "none"]
+    states = list(game.players_state.values())
+
+    for frame in range(600):
+        if frame % 10 == 0:
+            for player in players:
+                game.handle_input(player, "direction_change", direction=rng.choice(directions))
+                if rng.random() < 0.2:
+                    game.handle_input(player, "press", button="a")
+        game.update(1 / 60)
+        for i, a in enumerate(states):
+            for b in states[i + 1 :]:
+                assert _gap(a, b) >= -1e-4

@@ -65,6 +65,8 @@ class LobbyState:
         self._input_listener: Callable[[Player, str, str | None, str | None], None] | None = None
         self._event_listener: Callable[[str, Player], None] | None = None
         self._fullscreen_listener: Callable[[], None] | None = None
+        self._haptic_listener: Callable[[str, list[int]], None] | None = None
+        self._sound_listener: Callable[[str, str], None] | None = None
 
     def _recalculate_capitan_locked(self) -> None:
         if not self._players:
@@ -119,6 +121,50 @@ class LobbyState:
                 listener()
             except Exception:
                 pass
+        return True
+
+    def set_haptic_listener(
+        self,
+        callback: Callable[[str, list[int]], None] | None,
+    ) -> None:
+        with self._lock:
+            self._haptic_listener = callback
+
+    def send_haptic(self, player_id: str, pattern: list[int]) -> bool:
+        """Pide que vibre el mando de un jugador. Retorna False si no se puede."""
+        with self._lock:
+            if player_id not in self._players:
+                return False
+            listener = self._haptic_listener
+
+        if listener is None:
+            return False
+        try:
+            listener(player_id, pattern)
+        except Exception:
+            return False
+        return True
+
+    def set_sound_listener(
+        self,
+        callback: Callable[[str, str], None] | None,
+    ) -> None:
+        with self._lock:
+            self._sound_listener = callback
+
+    def send_sound(self, player_id: str, name: str) -> bool:
+        """Pide que suene un efecto en el mando de un jugador. Retorna False si no se puede."""
+        with self._lock:
+            if player_id not in self._players:
+                return False
+            listener = self._sound_listener
+
+        if listener is None:
+            return False
+        try:
+            listener(player_id, name)
+        except Exception:
+            return False
         return True
 
     def add_player(self, name: str = "") -> Player:

@@ -106,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     sound_engine.set_master_volume(max(0, min(100, args.volume)) / 100.0)
 
     manager = HostScreenManager(url, sound_engine=sound_engine)
+    manager.haptic_listener = state.send_haptic
+    manager.sound_listener = state.send_sound
 
     def _on_player_event(event_type: str, player: Player) -> None:
         sound_engine.play(event_type)

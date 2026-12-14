@@ -513,3 +513,39 @@ async def test_ws_toggle_fullscreen_authorized_and_unauthorized():
 
 
 
+
+
+@pytest.mark.asyncio
+async def test_ws_haptic_and_sound_reach_only_the_target_player():
+    state = LobbyState()
+    app = create_app(state)
+
+    async def _next_of_type(ws, kind: str) -> dict:
+        while True:
+            data = await asyncio.wait_for(ws.receive_json(), timeout=1.0)
+            if data["type"] == kind:
+                return data
+
+    async with TestClient(TestServer(app)) as client:
+        ws1 = await client.ws_connect("/ws")
+        await ws1.send_json({"type": "join", "name": "Ana"})
+        player_id = (await _next_of_type(ws1, "joined"))["player"]["id"]
+        ws2 = await client.ws_connect("/ws")
+        await ws2.send_json({"type": "join", "name": "Leo"})
+        await _next_of_type(ws2, "role_update")
+
+        assert state.send_haptic(player_id, [200, 80, 200])
+        assert state.send_sound(player_id, "hit")
+        assert (await _next_of_type(ws1, "haptic"))["pattern"] == [200, 80, 200]
+        assert (await _next_of_type(ws1, "sfx"))["name"] == "hit"
+
+        await ws2.send_json({"type": "ping"})
+        received = await asyncio.wait_for(ws2.receive_json(), timeout=1.0)
+        while received["type"] == "role_update":
+            received = await asyncio.wait_for(ws2.receive_json(), timeout=1.0)
+        assert received["type"] == "pong"
+
+        await ws1.close()
+        await ws2.close()
+
+    assert state.send_sound("unknown", "hit") is False

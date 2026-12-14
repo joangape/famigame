@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 import random
+import threading
 import pygame
 
 from src.audio import SoundEngine, get_sound_engine
@@ -35,6 +36,10 @@ BASE_BLAST_RADIUS: float = 90.0
 SPAWN_INTERVAL_START: float = 1.6
 SPAWN_INTERVAL_END: float = 0.4
 BASE_FALL_DURATION: float = 1.4
+HIT_HAPTIC_PATTERN: list[int] = [200, 80, 200]
+BUMP_SOUND_COOLDOWN: float = 0.3
+# Separación mínima para considerar que dos jugadores han dejado de tocarse.
+BASE_CONTACT_SLOP: float = 6.0
 
 _SQRT_HALF = math.sqrt(0.5)
 
@@ -148,6 +153,12 @@ class BombDodgeMinigame(BaseMinigame):
         self.bomb_spawn_timer: float = 0.0
         self.shake_trauma: float = 0.0
         self._shake_t: float = 0.0
+        # Las entradas llegan desde el hilo del servidor y la simulación corre en el principal.
+        self._lock = threading.RLock()
+        self._haptics: list[tuple[str, list[int]]] = []
+        self._sounds: list[tuple[str, str]] = []
+        self._contacts: set[frozenset[str]] = set()
+        self._bump_ready_at: dict[frozenset[str], float] = {}
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
 
         super().__init__(
@@ -186,6 +197,10 @@ class BombDodgeMinigame(BaseMinigame):
         self.players_state = {}
         self.shake_trauma = 0.0
         self._shake_t = 0.0
+        self._haptics = []
+        self._sounds = []
+        self._contacts = set()
+        self._bump_ready_at = {}
 
         cx = float(self.arena_rect.centerx)
         cy = float(self.arena_rect.centery)
@@ -243,6 +258,115 @@ class BombDodgeMinigame(BaseMinigame):
         else:
             st.y = float(self.arena_rect.centery)
 
+    def drain_haptics(self) -> list[tuple[str, list[int]]]:
+        with self._lock:
+            pending, self._haptics = self._haptics, []
+            return pending
+
+    def drain_sounds(self) -> list[tuple[str, str]]:
+        with self._lock:
+            pending, self._sounds = self._sounds, []
+            return pending
+
+    def _first_contact(
+        self, st: BombDodgePlayerState, target_x: float, target_y: float
+    ) -> tuple[float, BombDodgePlayerState | None]:
+        """
+        Fracción (0..1) del trayecto hasta el destino que se puede recorrer sin
+        solaparse con otro jugador vivo, y el jugador que corta el paso.
+        """
+        dx = target_x - st.x
+        dy = target_y - st.y
+        length_sq = dx * dx + dy * dy
+        best_t = 1.0
+        blocker: BombDodgePlayerState | None = None
+        for other in self.players_state.values():
+            if other is st or other.lives <= 0:
+                continue
+            rel_x = st.x - other.x
+            rel_y = st.y - other.y
+            approach = rel_x * dx + rel_y * dy
+            if approach >= -1e-6:
+                continue  # Se aleja o pasa rozando
+            gap_sq = rel_x * rel_x + rel_y * rel_y - (st.radius + other.radius) ** 2
+            if gap_sq <= 1e-6:
+                t = 0.0
+            else:
+                disc = approach * approach - length_sq * gap_sq
+                if disc < 0.0:
+                    continue
+                t = (-approach - math.sqrt(disc)) / length_sq
+            if t < best_t:
+                best_t, blocker = t, other
+        return best_t, blocker
+
+    def _advance(
+        self, st: BombDodgePlayerState, target_x: float, target_y: float
+    ) -> BombDodgePlayerState | None:
+        """Mueve en línea recta hasta el destino o hasta chocar con otro jugador."""
+        t, blocker = self._first_contact(st, target_x, target_y)
+        st.x += (target_x - st.x) * t
+        st.y += (target_y - st.y) * t
+        if blocker is not None:
+            self._register_bump(st, blocker)
+        return blocker
+
+    def _move_player(
+        self, st: BombDodgePlayerState, dx: float, dy: float, slide: bool
+    ) -> None:
+        """
+        Desplaza a un jugador dentro de la arena. Nunca mueve a los demás: si hay
+        alguien en medio se detiene al tocarlo y, con `slide`, lo rodea.
+        """
+        start_x, start_y = st.x, st.y
+        st.x, st.y = start_x + dx, start_y + dy
+        self._clamp_player(st)
+        target_x, target_y = st.x, st.y
+        st.x, st.y = start_x, start_y
+
+        blocker = self._advance(st, target_x, target_y)
+        if blocker is None or not slide:
+            return
+
+        # Del recorrido pendiente solo se conserva la parte tangente al bloqueador.
+        nx = st.x - blocker.x
+        ny = st.y - blocker.y
+        dist = math.hypot(nx, ny)
+        if dist <= 0.0:
+            return
+        nx, ny = nx / dist, ny / dist
+        rest_x = target_x - st.x
+        rest_y = target_y - st.y
+        inward = min(0.0, rest_x * nx + rest_y * ny)
+        rest_x -= inward * nx
+        rest_y -= inward * ny
+
+        start_x, start_y = st.x, st.y
+        st.x, st.y = start_x + rest_x, start_y + rest_y
+        self._clamp_player(st)
+        target_x, target_y = st.x, st.y
+        st.x, st.y = start_x, start_y
+        self._advance(st, target_x, target_y)
+
+    def _register_bump(self, a: BombDodgePlayerState, b: BombDodgePlayerState) -> None:
+        """Avisa a los dos mandos una sola vez por choque, no en cada fotograma."""
+        pair = frozenset((a.player.id, b.player.id))
+        if pair in self._contacts:
+            return
+        self._contacts.add(pair)
+        if self.elapsed < self._bump_ready_at.get(pair, 0.0):
+            return
+        self._bump_ready_at[pair] = self.elapsed + BUMP_SOUND_COOLDOWN
+        self._sounds.append((a.player.id, "bump"))
+        self._sounds.append((b.player.id, "bump"))
+
+    def _release_contacts(self, slop: float) -> None:
+        for pair in list(self._contacts):
+            a, b = (self.players_state[player_id] for player_id in pair)
+            apart = math.hypot(a.x - b.x, a.y - b.y) > a.radius + b.radius + slop
+            if apart or a.lives <= 0 or b.lives <= 0:
+                self._contacts.discard(pair)
+
     def handle_input(
         self,
         player: Player,
@@ -279,9 +403,8 @@ class BombDodgeMinigame(BaseMinigame):
                 if vx == 0.0 and vy == 0.0:
                     vx, vy = (0.0, -1.0)
                 dash_dist = BASE_DASH_DISTANCE * scale
-                st.x += vx * dash_dist
-                st.y += vy * dash_dist
-                self._clamp_player(st)
+                with self._lock:
+                    self._move_player(st, vx * dash_dist, vy * dash_dist, slide=False)
                 self.sound_engine.play("jump")
                 return True
             return False
@@ -351,6 +474,8 @@ class BombDodgeMinigame(BaseMinigame):
             self._shake_t += clamped_dt * 30.0
 
         # 1. Actualizar jugadores
+        with self._lock:
+            self._release_contacts(BASE_CONTACT_SLOP * scale)
         for st in self.players_state.values():
             if st.dash_cooldown_remaining > 0.0:
                 st.dash_cooldown_remaining = max(0.0, st.dash_cooldown_remaining - clamped_dt)
@@ -358,9 +483,10 @@ class BombDodgeMinigame(BaseMinigame):
             if st.lives > 0 and st.input_direction != "none":
                 vx, vy = DIRECTION_VECTORS.get(st.input_direction, (0.0, 0.0))
                 speed = BASE_MOVE_SPEED * scale
-                st.x += vx * speed * clamped_dt
-                st.y += vy * speed * clamped_dt
-                self._clamp_player(st)
+                with self._lock:
+                    self._move_player(
+                        st, vx * speed * clamped_dt, vy * speed * clamped_dt, slide=True
+                    )
 
         # 2. Generación dinámica acelerada de bombas
         if self.elapsed < MATCH_DURATION:
@@ -396,6 +522,11 @@ class BombDodgeMinigame(BaseMinigame):
                                         self.elapsed + INVULNERABILITY_DURATION
                                     )
                                     self.sound_engine.play("hit")
+                                    with self._lock:
+                                        self._haptics.append(
+                                            (st.player.id, list(HIT_HAPTIC_PATTERN))
+                                        )
+                                        self._sounds.append((st.player.id, "hit"))
                                     if st.lives <= 0:
                                         st.lives = 0
                                         st.eliminated_at = self.elapsed
