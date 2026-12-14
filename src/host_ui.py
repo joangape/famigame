@@ -236,6 +236,14 @@ class LobbyRenderer:
         self.warning_message: str | None = None
         self.warning_until: float = 0.0
         self._cached_players: list[Player] = []
+        self.wifi_name: str | None = None
+
+    def set_url(self, url: str, wifi_name: str | None = None) -> None:
+        """`wifi_name` solo cuando los móviles deben unirse a la WiFi de la propia consola."""
+        self.url = url
+        self.wifi_name = wifi_name
+        self.qr_surface = generate_qr_surface(url, size=500)
+        self._cached_qr_scaled = None
 
     def cancel_launch(self) -> None:
         self.is_launching = False
@@ -373,7 +381,14 @@ class LobbyRenderer:
         screen.blit(qr_scaled, qr_scaled.get_rect(center=qr_frame.center))
 
         step_y = qr_frame.bottom + int(16 * scale)
-        for step_txt in ("1. Escanea el QR con tu móvil", "2. Pulsa ¡Conectarme!"):
+        steps = ["1. Escanea el QR con tu móvil", "2. Pulsa ¡Conectarme!"]
+        if self.wifi_name:
+            steps = [
+                f"1. Conéctate al WiFi «{self.wifi_name}»",
+                "2. Escanea el QR y pulsa ¡Conectarme!",
+                "Si avisa «sin Internet», sigue conectado",
+            ]
+        for step_txt in steps:
             st = self._font(int(16 * scale), bold=True).render(step_txt, True, INK_DARK)
             screen.blit(st, st.get_rect(centerx=card_rect.centerx, top=step_y))
             step_y += int(26 * scale)

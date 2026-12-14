@@ -1304,3 +1304,52 @@ class PauseDialogRenderer:
             "Capitán:  Cruceta: elegir   [A] Aceptar   [B] Reanudar", True, INK_DARK
         )
         screen.blit(hint, hint.get_rect(centerx=card.centerx, centery=card.bottom - int(30 * scale)))
+
+
+class NetworkRenderer:
+    """Pantalla de espera mientras la consola prepara la WiFi."""
+
+    def __init__(self) -> None:
+        self._fonts: dict[int, pygame.font.Font] = {}
+
+    def render(
+        self,
+        screen: pygame.Surface,
+        phase: str,
+        seconds_left: int,
+        wifi_name: str,
+        error: str | None = None,
+    ) -> None:
+        w, h = screen.get_size()
+        scale = min(w / 1280.0, h / 720.0)
+        _draw_neobrutalist_background(screen, w, h)
+
+        card = pygame.Rect(0, 0, int(760 * scale), int(420 * scale))
+        card.center = (w // 2, h // 2)
+        _draw_shadow_card(screen, card, fill=CARD_WHITE, radius=int(24 * scale),
+                          shadow_offset=int(10 * scale), border_width=max(3, int(5 * scale)))
+
+        big = ""
+        if error:
+            title, detail = "NO SE PUDO PREPARAR LA WIFI", "Pulsa Enter para continuar"
+        elif phase == "waiting":
+            title, detail = "BUSCANDO UNA WIFI CONOCIDA", f"Si no aparece, se creará «{wifi_name}»"
+            big = str(seconds_left)
+        elif phase == "creating":
+            title, detail = "CREANDO LA WIFI DEL JUEGO", f"Nombre: «{wifi_name}» (sin contraseña)"
+        else:
+            title, detail = "COMPROBANDO LA WIFI", "Un momento..."
+
+        def _line(text: str, size: int, y: int) -> None:
+            font = _scaled_font(self._fonts, int(size * scale))
+            surf = font.render(text, True, INK_DARK)
+            screen.blit(surf, surf.get_rect(centerx=card.centerx, centery=card.y + int(y * scale)))
+
+        _line(title, 34, 80)
+        if big:
+            _line(big, 110, 210)
+        _line(detail, 22, 340)
+        if error:
+            rect = pygame.Rect(card.x, card.y + int(130 * scale), card.width, int(160 * scale))
+            _render_wrapped_text(screen, error[:200], _scaled_font(self._fonts, int(18 * scale)),
+                                 INK_DARK, rect.inflate(-int(60 * scale), 0))

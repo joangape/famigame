@@ -28,6 +28,7 @@ from src.minigames.disk_shooter import (
     DiskShooterMinigame,
 )
 from src.minigames.manager import MinigameManager
+from src.network import HOTSPOT_SSID, NetworkSetup
 from src.minigames.treadmill_dash import (
     TREADMILL_DASH_INFO,
     TreadmillDashMinigame,
@@ -38,6 +39,7 @@ from src.screens import (
     IntroRenderer,
     LeaderboardRenderer,
     MinigameInfo,
+    NetworkRenderer,
     PauseDialogRenderer,
     PlayerScore,
     PodiumRenderer,
@@ -47,6 +49,7 @@ from src.state import Player
 
 
 class ScreenState(str, Enum):
+    NETWORK = "network"
     LOBBY = "lobby"
     GAME_SELECT = "game_select"
     INTRO = "intro"
@@ -111,6 +114,9 @@ class HostScreenManager:
         self.podium_renderer = PodiumRenderer()
         self.select_renderer = GameSelectRenderer()
         self.pause_renderer = PauseDialogRenderer()
+        self.network_renderer = NetworkRenderer()
+        self.network_setup: NetworkSetup | None = None
+        self._build_url: Callable[[bool], str] | None = None
 
         # State tracking
         self.current_minigame: MinigameInfo | None = None
@@ -140,6 +146,21 @@ class HostScreenManager:
             font.set_bold(bold)
             self._fonts[key] = font
         return self._fonts[key]
+
+    @_synchronized
+    def wait_for_network(
+        self, setup: NetworkSetup, build_url: Callable[[bool], str]
+    ) -> None:
+        """Muestra la preparación de la WiFi antes del lobby. `build_url(es_hotspot)`."""
+        self.network_setup = setup
+        self._build_url = build_url
+        self.state = ScreenState.NETWORK
+
+    def _leave_network_screen(self) -> None:
+        setup = self.network_setup
+        self.url = self._build_url(setup.hotspot)
+        self.lobby_renderer.set_url(self.url, HOTSPOT_SSID if setup.hotspot else None)
+        self.state = ScreenState.LOBBY
 
     def open_game_select(self) -> None:
         """Cierra la lista de jugadores y muestra los juegos disponibles."""
@@ -274,7 +295,12 @@ class HostScreenManager:
         dt = min(0.05, max(0.001, now - self._last_update_time))
         self._last_update_time = now
 
-        if self.state == ScreenState.LOBBY:
+        if self.state == ScreenState.NETWORK:
+            # Con error se espera a que alguien lo lea y pulse Enter.
+            if self.network_setup.finished and not self.network_setup.error:
+                self._leave_network_screen()
+
+        elif self.state == ScreenState.LOBBY:
             if self.lobby_renderer.is_launching and self.lobby_renderer.launch_started_at is not None:
                 if (now - self.lobby_renderer.launch_started_at) >= 0.5:
                     self.open_game_select()
@@ -374,7 +400,13 @@ class HostScreenManager:
         direction: str | None = None,
         button: str | None = None,
     ) -> bool:
-        if self.state == ScreenState.LOBBY:
+        if self.state == ScreenState.NETWORK:
+            if self.network_setup.error and action == "press" and button == "a":
+                self._leave_network_screen()
+                return True
+            return False
+
+        elif self.state == ScreenState.LOBBY:
             return self.lobby_renderer.handle_input(
                 player,
                 action,
@@ -586,7 +618,13 @@ class HostScreenManager:
         self._screen_size = screen.get_size()
         self._cached_players = list(players)
 
-        if self.state == ScreenState.LOBBY:
+        if self.state == ScreenState.NETWORK:
+            setup = self.network_setup
+            self.network_renderer.render(
+                screen, setup.phase, setup.seconds_left, HOTSPOT_SSID, error=setup.error
+            )
+
+        elif self.state == ScreenState.LOBBY:
             self.lobby_renderer.render(screen, players, now)
 
         elif self.state == ScreenState.GAME_SELECT:

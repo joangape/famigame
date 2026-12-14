@@ -9,6 +9,7 @@ import pygame
 
 from src.audio import get_sound_engine
 from src.host_ui import HostScreenManager, LobbyRenderer
+from src.network import HOTSPOT_IP, NetworkSetup, is_raspberry_pi
 from src.server import get_local_ip, start_background_server
 from src.state import LobbyState, Player
 
@@ -67,6 +68,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=100,
         help="Master volume percentage (0-100, default: 100)",
     )
+    parser.add_argument(
+        "--wifi-setup",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="Prepare WiFi / create the famigame_wifi hotspot (auto = only on Raspberry Pi)",
+    )
     args = parser.parse_args(argv)
     if args.fhd:
         args.resolution = "1920x1080"
@@ -118,6 +125,16 @@ def main(argv: list[str] | None = None) -> int:
             manager.reset_to_lobby()
 
     state.set_event_listener(_on_player_event)
+
+    network_setup = None
+    if args.wifi_setup == "always" or (args.wifi_setup == "auto" and is_raspberry_pi()):
+
+        def _build_url(hotspot: bool) -> str:
+            return f"http://{HOTSPOT_IP if hotspot else get_local_ip()}:{actual_port}"
+
+        network_setup = NetworkSetup()
+        manager.wait_for_network(network_setup, _build_url)
+        network_setup.start()
 
     def _on_input(player: Player, action: str, direction: str | None, button: str | None) -> None:
         if args.debug_gamepad:
@@ -204,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sound_engine.stop_all()
     pygame.quit()
+    if network_setup is not None:
+        network_setup.shutdown()
     return 0
 
 

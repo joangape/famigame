@@ -125,8 +125,30 @@ python3 main.py --debug-gamepad
 | `--fullscreen` | Inicia la ventana en modo pantalla completa (KMS/DRM o X11). |
 | `--port <PORT>` | Puerto HTTP/WebSocket (por defecto `8080`). |
 | `--host <HOST>` | Dirección de enlace de red (por defecto `0.0.0.0`). |
+| `--wifi-setup <auto\|always\|never>` | Preparación de la WiFi al arrancar. Por defecto `auto`: solo en una Raspberry Pi. |
 | `--debug-gamepad` | Imprime las señales de entrada de los mandos en tiempo real por consola. |
 | `--frames <N>` | Ejecuta N fotogramas y finaliza limpiamente (útil para pruebas y CI). |
+
+### Jugar sin una red WiFi
+
+Al arrancar en una Raspberry Pi, el host prepara la red antes de mostrar el lobby:
+
+| Situación al arrancar | Qué hace |
+|---|---|
+| Cable de red conectado | Usa la red del cable, sin tocar la WiFi. |
+| WiFi conectada | La usa. |
+| WiFi apagada | La enciende y espera 60 s (con cuenta atrás en pantalla) a una red conocida. |
+| WiFi conectándose | Espera hasta 60 s a que termine. |
+| WiFi encendida sin conexión | Crea el punto de acceso directamente. |
+
+Si no hay red, crea **`famigame_wifi`**, abierta y sin contraseña (la Pi es `10.42.0.1`). El lobby indica a los jugadores que se conecten a ella antes de escanear el QR. Al cerrar el juego se apaga, para que la Pi pueda volver a su WiFi habitual.
+
+Requisitos (Raspberry Pi OS Bookworm o posterior):
+- NetworkManager (`nmcli`) y el paquete `dnsmasq-base`.
+- País de la WiFi configurado (`sudo raspi-config` → *Localisation Options* → *WLAN Country*).
+- Un usuario con permiso para gestionar la red. Si la pantalla muestra un error de autorización, revisa los permisos de polkit del usuario que lanza el juego.
+
+Cualquiera al alcance puede unirse a una red abierta y llegar a los servicios de la Pi (por ejemplo, SSH): no dejes contraseñas por defecto.
 
 ### Ciclo de Estados de Pantalla (HostScreenManager)
 El host gestiona el flujo visual completo mediante una máquina de estados desacoplada:
