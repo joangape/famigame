@@ -46,6 +46,57 @@ Sistema de minijuegos grupales estilo fiesta (party game) diseñado para ejecuta
 
 ---
 
+## ⚙️ Inicialización del Proyecto
+
+Las dependencias **no se instalan automáticamente** al ejecutar `main.py`. La primera vez que se clona el proyecto en una máquina (Raspberry Pi u ordenador de desarrollo) hay que crear un entorno virtual e instalar las librerías de [requirements.txt](requirements.txt) (`pygame-ce`, `aiohttp`, `qrcode`, `pillow`).
+
+### Requisitos previos
+
+- **Python 3** con el módulo `venv`. En Debian/Ubuntu/Raspberry Pi OS suele venir aparte; si `python3 -m venv` falla con un error sobre `ensurepip`, instala el paquete correspondiente a tu versión de Python:
+
+  ```bash
+  python3 --version                 # p.ej. Python 3.14.x
+  sudo apt install python3.14-venv  # ajusta el número a tu versión
+  ```
+
+### Instalación (una sola vez por máquina)
+
+Desde la raíz del proyecto:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+La carpeta `.venv/` está incluida en `.gitignore`, así que no se sube al repositorio.
+
+### Uso en cada sesión
+
+Activa el entorno virtual antes de ejecutar el proyecto en cada terminal nueva:
+
+```bash
+source .venv/bin/activate
+python3 main.py
+```
+
+También puedes ejecutar el proyecto sin activar el entorno, llamando directamente a su intérprete: `.venv/bin/python main.py`.
+
+Si se añaden dependencias nuevas a `requirements.txt`, vuelve a ejecutar `pip install -r requirements.txt` con el entorno activado.
+
+### Tests (solo desarrollo)
+
+Para ejecutar los tests hacen falta además `pytest` y `pytest-asyncio`, que están en [requirements-dev.txt](requirements-dev.txt) (este fichero ya incluye también `requirements.txt`):
+
+```bash
+pip install -r requirements-dev.txt
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pytest
+```
+
+Las variables `SDL_*` permiten ejecutar los tests sin pantalla ni tarjeta de sonido. En la Raspberry Pi que solo hace de consola no hace falta instalar este fichero.
+
+---
+
 ## 🖥️ Ejecución del Host (Pantalla HDMI)
 
 Para iniciar la pantalla principal en la Raspberry Pi o en el entorno de desarrollo:
