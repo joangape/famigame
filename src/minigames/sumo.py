@@ -19,7 +19,7 @@ from src.host_ui import (
     hex_to_rgb,
 )
 from src.minigames.base import BaseMinigame
-from src.minigames.collisions import BumpTracker
+from src.minigames.collisions import BumpTracker, bounce, drive
 from src.screens import MinigameInfo, PlayerScore, _draw_neobrutalist_background
 from src.state import Player
 
@@ -265,49 +265,17 @@ class SumoMinigame(BaseMinigame):
             self._check_decided()
 
     def _move(self, w: Wrestler, h: float) -> None:
-        speed = math.hypot(w.vx, w.vy)
-        damping = math.exp(-(PLANT_BRAKE if self.planted(w) else PLAYER_BRAKE) * h)
-        dx, dy = DIRECTIONS[w.direction]
-        if (dx or dy) and not self.planted(w):
-            w.vx += dx * PLAYER_ACCEL * h
-            w.vy += dy * PLAYER_ACCEL * h
-            # Andando no se pasa de la velocidad máxima, pero la inercia de una
-            # embestida o de un golpe no se corta de golpe: se va frenando.
-            limit = max(PLAYER_MAX_SPEED, speed * damping)
-            new_speed = math.hypot(w.vx, w.vy)
-            if new_speed > limit:
-                w.vx *= limit / new_speed
-                w.vy *= limit / new_speed
-        else:
-            w.vx *= damping
-            w.vy *= damping
-        w.x += w.vx * h
-        w.y += w.vy * h
+        planted = self.planted(w)
+        drive(w, DIRECTIONS["none" if planted else w.direction], h, PLAYER_ACCEL,
+              PLAYER_MAX_SPEED, PLANT_BRAKE if planted else PLAYER_BRAKE)
 
     def _collide(self, a: Wrestler, b: Wrestler) -> None:
-        dx, dy = b.x - a.x, b.y - a.y
-        dist = math.hypot(dx, dy)
+        dist = math.hypot(b.x - a.x, b.y - a.y)
         a_id, b_id = a.player.id, b.player.id
         if self._bumps.update(a_id, b_id, dist, 2 * PLAYER_RADIUS, self.elapsed):
             self._sounds.append((a_id, "bump"))
             self._sounds.append((b_id, "bump"))
-        overlap = 2 * PLAYER_RADIUS - dist
-        if overlap <= 0.0:
-            return
-        nx, ny = (dx / dist, dy / dist) if dist > 1e-6 else (1.0, 0.0)
-        inv_a, inv_b = 1.0 / self.mass(a), 1.0 / self.mass(b)
-        share = overlap / (inv_a + inv_b)  # el más pesado se aparta menos
-        a.x -= nx * share * inv_a
-        a.y -= ny * share * inv_a
-        b.x += nx * share * inv_b
-        b.y += ny * share * inv_b
-        approach = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
-        if approach > 0.0:
-            j = (1 + RESTITUTION) * approach / (inv_a + inv_b)
-            a.vx -= j * inv_a * nx
-            a.vy -= j * inv_a * ny
-            b.vx += j * inv_b * nx
-            b.vy += j * inv_b * ny
+        bounce(a, b, 2 * PLAYER_RADIUS, 1.0 / self.mass(a), 1.0 / self.mass(b), RESTITUTION)
 
     def _fall(self, w: Wrestler) -> None:
         w.eliminated_at = self.elapsed

@@ -260,6 +260,12 @@ La tele enseña una secuencia de flechas, **A** y **B**, cada símbolo con su so
 
 ---
 
+### Minijuego: Rey de la Colina
+
+Una zona circular aparece en la arena y salta a otro sitio cada 8 s; 2 s antes se ve dónde saldrá. Solo suma (1 punto por segundo) quien está dentro sin compañía: con dos o más la zona queda disputada. Con la cruceta se mueven con inercia y con **[A]** se lanzan hacia la última dirección para echar a los demás (recarga de 1,5 s). El móvil vibra suavemente con cada punto y suena en cada choque. Gana el primero que llega a 20 puntos o, a los 60 s, quien más tiempo acumule: 100, 60, 40 y 20 puntos de torneo (0 para quien no haya puntuado nada). Quien se desconecta queda el último sin puntos.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -304,5 +310,5 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (TODO).
+- **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (TODO).

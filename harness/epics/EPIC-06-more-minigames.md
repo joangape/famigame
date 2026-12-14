@@ -22,5 +22,5 @@ Ampliar el catálogo con diez minijuegos más sobre el motor de EPIC-05. Cada un
 - [ ] **[TASK-021: Serpientes](../tasks/TASK-021-minigame-snakes.md)** (IN_PROGRESS): Cada jugador avanza sin parar dejando un rastro. Quien choca con un rastro o con el borde queda eliminado.
 - [ ] **[TASK-022: Recolector](../tasks/TASK-022-minigame-catcher.md)** (IN_PROGRESS): Caen frutas y bombas del cielo y cada jugador las recoge con su cesta en su carril.
 - [ ] **[TASK-023: Carrera de Memoria](../tasks/TASK-023-minigame-memory-race.md)** (IN_PROGRESS): La tele muestra una secuencia de flechas y botones que crece en cada ronda. Hay que repetirla sin fallar.
-- [ ] **[TASK-024: Rey de la Colina](../tasks/TASK-024-minigame-king-of-the-hill.md)** (TODO): Aparece una zona en el mapa y suma puntos quien está dentro solo. La zona cambia de sitio cada pocos segundos.
+- [ ] **[TASK-024: Rey de la Colina](../tasks/TASK-024-minigame-king-of-the-hill.md)** (IN_PROGRESS): Aparece una zona en el mapa y suma puntos quien está dentro solo. La zona cambia de sitio cada pocos segundos.
 - [ ] **[TASK-025: Pesca](../tasks/TASK-025-minigame-fishing.md)** (TODO): Cada jugador lanza el anzuelo y lo recoge en el momento justo para pescar. Los peces grandes dan más puntos.
