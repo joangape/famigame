@@ -254,6 +254,12 @@ Cada jugador mueve una cesta en su carril (izquierda/derecha) y recoge lo que ca
 
 ---
 
+### Minijuego: Carrera de Memoria
+
+La tele enseña una secuencia de flechas, **A** y **B**, cada símbolo con su sonido, y después todos la repiten a la vez desde el móvil. Cada ronda es un elemento más larga y hay 3 s + 1 s por elemento; quien falla o no llega queda eliminado (suena `hit`). En la cruceta cada flecha es una pulsación: hay que levantar el dedo entre una y otra. La tele muestra cuántos lleva cada uno en casillas, sin revelar cuáles, y el móvil vibra al completar la ronda. Si se pausa, la secuencia se enseña otra vez. Gana el último que queda; si fallan todos en la misma ronda, empatan (tope de 20 rondas). Puntos por la ronda alcanzada: 100, 60, 40 y 20.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -297,6 +303,6 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (TODO).
+- **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (TODO).
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (TODO).

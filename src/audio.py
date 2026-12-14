@@ -8,6 +8,7 @@ en entornos headless o sin dispositivo de audio.
 
 from __future__ import annotations
 
+import functools
 import io
 import logging
 import math
@@ -299,6 +300,31 @@ def _synth_explosion(sample_rate: int = DEFAULT_SAMPLE_RATE) -> list[float]:
     return samples
 
 
+def _synth_tone(
+    freq: float, square: bool = False, sample_rate: int = DEFAULT_SAMPLE_RATE
+) -> list[float]:
+    """Nota sostenida de un símbolo de Carrera de Memoria (~280 ms)."""
+    num_samples = int(sample_rate * 0.28)
+    samples: list[float] = []
+    for i in range(num_samples):
+        val = math.sin(2.0 * math.pi * freq * i / sample_rate)
+        if square:  # los botones suenan más ásperos que las flechas
+            val = 0.6 if val >= 0.0 else -0.6
+        samples.append(21000.0 * val * (1.0 - i / num_samples) ** 0.8)
+    return _apply_envelope(samples, attack_ratio=0.04)
+
+
+# Un tono por símbolo: flechas en un acorde de do mayor, A y B una octava aparte.
+MEMORY_TONES: dict[str, tuple[float, bool]] = {
+    "up": (783.99, False),  # Sol 5
+    "right": (659.25, False),  # Mi 5
+    "left": (523.25, False),  # Do 5
+    "down": (392.00, False),  # Sol 4
+    "a": (1046.50, True),  # Do 6
+    "b": (261.63, True),  # Do 4
+}
+
+
 # Mapeo de generadores por defecto
 DEFAULT_SYNTH_GENERATORS: dict[str, Callable[[int], list[float]]] = {
     "click": _synth_click,
@@ -322,6 +348,10 @@ DEFAULT_SYNTH_GENERATORS: dict[str, Callable[[int], list[float]]] = {
     "laser": _synth_shoot,
     "hit": _synth_hit,
     "explosion": _synth_explosion,
+    **{
+        f"memory_{symbol}": functools.partial(_synth_tone, freq, square)
+        for symbol, (freq, square) in MEMORY_TONES.items()
+    },
 }
 
 

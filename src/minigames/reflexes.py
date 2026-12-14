@@ -19,6 +19,7 @@ from src.host_ui import (
     draw_cute_avatar,
 )
 from src.minigames.base import BaseMinigame
+from src.minigames.symbols import ARROW_SIGNALS, BUTTON_SIGNALS, draw_pad_symbol
 from src.screens import MinigameInfo, PlayerScore, _draw_neobrutalist_background
 from src.state import Player
 
@@ -34,22 +35,13 @@ RESULT_TIME: float = 3.0
 MAX_COMPENSATION: float = 0.1
 
 TRAP: str = "x"
-BUTTON_SIGNALS: tuple[str, ...] = ("a", "b")
-ARROW_SIGNALS: tuple[str, ...] = ("up", "down", "left", "right")
 SIGNALS: tuple[str, ...] = BUTTON_SIGNALS + ARROW_SIGNALS
 
 WIN_HAPTIC: list[int] = [80, 60, 80, 60, 160]
 TIERED_BASE_SCORES: list[int] = [100, 60, 40, 20]
 
 TRAP_RED = (230, 45, 55)
-ARROW_BLUE = (56, 189, 248)
 GREY = (141, 153, 174)
-ARROW_ANGLES: dict[str, float] = {
-    "right": 0.0,
-    "down": math.pi / 2,
-    "left": math.pi,
-    "up": -math.pi / 2,
-}
 
 REFLEXES_INFO = MinigameInfo(
     id="reflexes",
@@ -406,20 +398,7 @@ class ReflexesMinigame(BaseMinigame):
                         (a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny),
                         (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)])
             return
-        fill = {"a": ACCENT_CORAL, "b": ACCENT_MINT}.get(symbol, ARROW_BLUE)
-        pygame.draw.circle(screen, fill, center, int(radius))
-        pygame.draw.circle(screen, INK_DARK, center, int(radius), border)
-        if symbol in BUTTON_SIGNALS:
-            self._text(screen, symbol.upper(), (cx, cy + int(radius * 0.04)), int(radius * 1.3))
-            return
-        angle = ARROW_ANGLES[symbol]
-        cos, sin = math.cos(angle), math.sin(angle)
-        shape = [(-0.65, -0.22), (0.02, -0.22), (0.02, -0.56), (0.68, 0.0),
-                 (0.02, 0.56), (0.02, 0.22), (-0.65, 0.22)]
-        points = [(cx + (x * cos - y * sin) * radius, cy + (x * sin + y * cos) * radius)
-                  for x, y in shape]
-        pygame.draw.polygon(screen, CARD_WHITE, points)
-        pygame.draw.polygon(screen, INK_DARK, points, border)
+        draw_pad_symbol(screen, symbol, center, radius, self._font)
 
     def _render_result(self, screen, s, pt, now) -> None:
         winner = self.reactors.get(self.winner_id)

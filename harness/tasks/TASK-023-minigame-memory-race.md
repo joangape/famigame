@@ -1,6 +1,6 @@
 # TASK-023: Minijuego Carrera de Memoria
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 - **Epic**: EPIC-06
 
@@ -19,6 +19,15 @@ La tele muestra una secuencia de flechas y botones que crece en cada ronda. Hay 
 - Sonido distinto por símbolo al enseñar la secuencia (sintetizado en `src/audio.py`).
 - Móvil: vibración al completar la ronda y `hit` al fallar.
 
+### Detalles acordados al implementar
+- La primera ronda tiene 1 elemento. Cada elemento se enseña 0,6 s, con 0,25 s de hueco, tras 1,5 s de aviso.
+- Para repetir hay 3 s + 1 s por elemento. No llegar a tiempo elimina igual que fallar. Lo pulsado mientras se enseña la secuencia se ignora.
+- Solo cuenta salir del centro: deslizar el dedo de una flecha a otra no es otra pulsación (las instrucciones piden levantar el dedo).
+- Tras una pausa mientras se enseña o se repite, la misma secuencia se enseña otra vez y quien no la había terminado empieza de nuevo. Quien ya la completó o falló se queda así.
+- La ronda sigue hasta que todos los vivos la completan, fallan o se acaba el tiempo, aunque solo quede uno: si tampoco la completa, empata con los que han fallado en ella.
+- Tope de 20 rondas; los supervivientes empatan.
+- Quien se desconecta queda eliminado y por detrás de quienes fallan en esa misma ronda. Jugando solo, la partida sigue hasta fallar.
+
 ## Fin y puntuación
 - Cuando queda un jugador o fallan todos en la misma ronda (empate entre ellos).
 - Puntos por la ronda alcanzada: 100, 60, 40 y 20.
@@ -32,7 +41,7 @@ La tele muestra una secuencia de flechas y botones que crece en cada ronda. Hay 
 - Ajustar `tests/test_game_flow.py`, que recorre todos los juegos registrados hasta el podio.
 
 ## Criterios de Aceptación
-- [ ] Mecánica y fin de partida descritos arriba.
-- [ ] Desconexiones a mitad de partida sin errores.
-- [ ] Pruebas unitarias y render a 720p y 1080p.
+- [x] Mecánica y fin de partida descritos arriba.
+- [x] Desconexiones a mitad de partida sin errores.
+- [x] Pruebas unitarias y render a 720p y 1080p.
 - [ ] Probado con móviles reales.
