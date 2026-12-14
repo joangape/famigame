@@ -50,6 +50,8 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
   - Carrera de obstáculos en cinta transportadora con saltos y agachadas.
 - [x] **[TASK-014: Minijuego Partido de Fútbol](../tasks/TASK-014-minigame-football.md)** (DONE):
   - Partido por equipos sorteados; gana el primero que marque 3 goles.
+- [x] **[TASK-015: Minijuego Pelea de Tanques](../tasks/TASK-015-minigame-tank-battle.md)** (DONE):
+  - Todos contra todos en un mapa con paredes aleatorias; gana el último en pie.
 
 ---
 
@@ -77,3 +79,8 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
 - **Mecánica**: equipos sorteados al azar (como mucho un jugador de diferencia). Cada jugador empuja la pelota al chocar con ella y la chuta con [A] si está dentro de su zona de impacto, igual para todos.
 - **Física**: jugadores con aceleración y frenado que no se solapan; pelota con rozamiento que rebota en bandas y postes.
 - **Fin**: el primer equipo con 3 goles. Puntos: ganadores 100, perdedores 40.
+
+### 5. Pelea de Tanques — `src/minigames/tank_battle.py`
+- **Mecánica**: todos contra todos. Cruceta de tanque (avanzar, retroceder, girar), [A] ráfaga de 1 de daño a 5 disparos/s y [B] misil lento de 4 de daño cada 2 s. 10 puntos de vida.
+- **Mapa**: generado en cada partida, con paredes del grosor de un tanque que cubren entre el 5 % y el 15 % y paran los disparos.
+- **Fin**: el último tanque en pie. Puntos por orden de eliminación: 100, 60, 40 y 20.

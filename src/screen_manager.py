@@ -29,6 +29,7 @@ from src.minigames.disk_shooter import (
 )
 from src.minigames.football import FOOTBALL_INFO, FootballMinigame
 from src.minigames.manager import MinigameManager
+from src.minigames.tank_battle import TANK_BATTLE_INFO, TankBattleMinigame
 from src.network import HOTSPOT_SSID, NetworkSetup
 from src.minigames.treadmill_dash import (
     TREADMILL_DASH_INFO,
@@ -103,6 +104,7 @@ class HostScreenManager:
             self.minigame_manager.register(DiskShooterMinigame, DISK_SHOOTER_INFO)
             self.minigame_manager.register(TreadmillDashMinigame, TREADMILL_DASH_INFO)
             self.minigame_manager.register(FootballMinigame, FOOTBALL_INFO)
+            self.minigame_manager.register(TankBattleMinigame, TANK_BATTLE_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():

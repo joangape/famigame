@@ -208,6 +208,12 @@ Los jugadores se reparten al azar en dos equipos, ROJO y AZUL (si son impares, u
 
 ---
 
+### Minijuego: Pelea de Tanques
+
+Todos contra todos. La cruceta funciona como un tanque: arriba avanza, abajo retrocede e izquierda/derecha giran. **[A]** dispara una ráfaga (1 de daño, 5 por segundo) y **[B]** un misil lento (4 de daño, uno cada 2 s). Cada tanque tiene 10 de vida. El mapa se genera en cada partida con paredes que paran los disparos. Gana el último tanque en pie.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -243,3 +249,4 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-012](harness/tasks/TASK-012-game-select-pause-podium.md)**: Selección de Juego, Pausa y Podio Final (DONE).
 - **[TASK-013](harness/tasks/TASK-013-wifi-hotspot.md)**: Jugar sin red WiFi con punto de acceso propio (IN_PROGRESS, pendiente de probar en Raspberry Pi 3).
 - **[TASK-014](harness/tasks/TASK-014-minigame-football.md)**: Minijuego Partido de Fútbol (DONE).
+- **[TASK-015](harness/tasks/TASK-015-minigame-tank-battle.md)**: Minijuego Pelea de Tanques (DONE).
