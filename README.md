@@ -248,6 +248,12 @@ Cada jugador sale desde el borde de una rejilla de 64x36 celdas, avanza sin para
 
 ---
 
+### Minijuego: Recolector
+
+Cada jugador mueve una cesta en su carril (izquierda/derecha) y recoge lo que cae: fruta (+1), estrella dorada (+3) y bombas (−2, y la cesta queda aturdida 1 s sin moverse ni recoger). La lluvia es la misma en todos los carriles y cada vez cae más seguido y más rápido. El móvil vibra con la dorada y suena con la bomba. A los 45 s gana quien tiene más puntos: 100, 60, 40 y 20 puntos de torneo. Quien se desconecta queda el último sin puntos.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -290,7 +296,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (TODO).
+- **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (TODO).
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (TODO).
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (TODO).

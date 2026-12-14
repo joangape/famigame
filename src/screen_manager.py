@@ -23,6 +23,7 @@ from src.minigames.bomb_dodge import (
     BOMB_DODGE_INFO,
     BombDodgeMinigame,
 )
+from src.minigames.catcher import CATCHER_INFO, CatcherMinigame
 from src.minigames.disk_shooter import (
     DISK_SHOOTER_INFO,
     DiskShooterMinigame,
@@ -117,6 +118,7 @@ class HostScreenManager:
             self.minigame_manager.register(SumoMinigame, SUMO_INFO)
             self.minigame_manager.register(ReflexesMinigame, REFLEXES_INFO)
             self.minigame_manager.register(SnakesMinigame, SNAKES_INFO)
+            self.minigame_manager.register(CatcherMinigame, CATCHER_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():
