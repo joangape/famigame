@@ -1,13 +1,14 @@
-"""Prepara la WiFi de la Raspberry Pi al arrancar el juego (NetworkManager).
+"""Prepara la WiFi del equipo al arrancar el juego (requiere NetworkManager).
 
 Si no hay una red disponible, crea un punto de acceso abierto para los móviles.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
 import os
-from pathlib import Path
+import shutil
 import subprocess
 import threading
 import time
@@ -31,7 +32,7 @@ def run_nmcli(args: list[str]) -> str:
             text=True,
             errors="replace",
             timeout=40.0,
-            env={**os.environ, "LC_ALL": "C"},
+            env={**os.environ, "LC_ALL": "C.UTF-8"},
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise NetworkError(str(exc)) from exc
@@ -40,11 +41,51 @@ def run_nmcli(args: list[str]) -> str:
     return result.stdout
 
 
-def is_raspberry_pi(model_file: Path = Path("/proc/device-tree/model")) -> bool:
+def can_manage_network() -> bool:
+    return shutil.which("nmcli") is not None
+
+
+@dataclass(frozen=True)
+class NetworkInfo:
+    mode: str  # "adhoc" (WiFi propia), "wlan", "cable" o "none"
+    ssid: str | None = None
+
+
+def _devices(run: Callable[[list[str]], str]) -> list[tuple[str, str, str, str]]:
+    """Lista de (dispositivo, tipo, estado, conexión)."""
+    out = run(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"])
+    rows = (line.split(":", 3) for line in out.splitlines())
+    return [(r[0], r[1], r[2], r[3]) for r in rows if len(r) == 4]
+
+
+def _has_cable(devices: list[tuple[str, str, str, str]]) -> bool:
+    return any(
+        kind == "ethernet" and state.startswith("connected") and "externally" not in state
+        for _, kind, state, _ in devices
+    )
+
+
+def _active_ssid(run: Callable[[list[str]], str]) -> str | None:
+    out = run(["-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "--rescan", "no"])
+    for line in out.splitlines():
+        if line.startswith("yes:"):
+            return line[4:].replace("\\:", ":").replace("\\\\", "\\")
+    return None
+
+
+def describe_network(run: Callable[[list[str]], str] = run_nmcli) -> NetworkInfo | None:
+    """Cómo está conectada la consola, sin cambiar nada. None si no se puede saber."""
     try:
-        return "Raspberry Pi" in model_file.read_text(errors="replace")
-    except OSError:
-        return False
+        devices = _devices(run)
+        for _, kind, state, connection in devices:
+            if kind == "wifi" and state.startswith("connected"):
+                if connection == HOTSPOT_SSID:
+                    return NetworkInfo("adhoc", HOTSPOT_SSID)
+                # El nombre de la conexión no siempre coincide con el SSID.
+                return NetworkInfo("wlan", _active_ssid(run) or connection)
+        return NetworkInfo("cable" if _has_cable(devices) else "none")
+    except NetworkError:
+        return None
 
 
 class NetworkSetup:
@@ -66,6 +107,7 @@ class NetworkSetup:
         self.phase = "checking"
         self.hotspot = False
         self.error: str | None = None
+        self.info: NetworkInfo | None = None
         self._deadline: float | None = None
         self._thread: threading.Thread | None = None
 
@@ -90,6 +132,7 @@ class NetworkSetup:
             self.error = str(exc)
             print(f"[WIFI] {self.error}", flush=True)
         finally:
+            self.info = describe_network(self._run)
             self.phase = "done"
 
     def shutdown(self) -> None:
@@ -103,15 +146,9 @@ class NetworkSetup:
             except NetworkError as exc:
                 print(f"[WIFI] No se pudo apagar {HOTSPOT_SSID}: {exc}", flush=True)
 
-    def _devices(self) -> list[tuple[str, str, str, str]]:
-        """Lista de (dispositivo, tipo, estado, conexión)."""
-        out = self._run(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"])
-        rows = (line.split(":", 3) for line in out.splitlines())
-        return [(r[0], r[1], r[2], r[3]) for r in rows if len(r) == 4]
-
     def _wifi_device(self) -> tuple[str, str, str]:
         """(dispositivo, estado, conexión) de la primera tarjeta WiFi."""
-        for device, kind, state, connection in self._devices():
+        for device, kind, state, connection in _devices(self._run):
             if kind == "wifi":
                 return device, state, connection
         raise NetworkError("No se ha encontrado ninguna tarjeta WiFi")
@@ -125,9 +162,8 @@ class NetworkSetup:
             return
 
         # Con cable de red los móviles ya pueden llegar: no se toca la WiFi.
-        for _, kind, eth_state, _ in self._devices():
-            if kind == "ethernet" and eth_state.startswith("connected") and "externally" not in eth_state:
-                return
+        if _has_cable(_devices(self._run)):
+            return
 
         radio_off = self._run(["radio", "wifi"]).strip() == "disabled"
         if radio_off:

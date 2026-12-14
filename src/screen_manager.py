@@ -159,7 +159,8 @@ class HostScreenManager:
     def _leave_network_screen(self) -> None:
         setup = self.network_setup
         self.url = self._build_url(setup.hotspot)
-        self.lobby_renderer.set_url(self.url, HOTSPOT_SSID if setup.hotspot else None)
+        self.lobby_renderer.set_url(self.url)
+        self.lobby_renderer.network = setup.info
         self.state = ScreenState.LOBBY
 
     def open_game_select(self) -> None:

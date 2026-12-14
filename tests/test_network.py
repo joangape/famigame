@@ -1,6 +1,12 @@
 import pygame
 
-from src.network import HOTSPOT_SSID, NetworkError, NetworkSetup, is_raspberry_pi
+from src.network import (
+    HOTSPOT_SSID,
+    NetworkError,
+    NetworkInfo,
+    NetworkSetup,
+    describe_network,
+)
 from src.screen_manager import HostScreenManager, ScreenState
 from src.audio import SoundEngine
 
@@ -26,8 +32,12 @@ class FakeNmcli:
             if self.ethernet:
                 rows.append(f"eth0:ethernet:{self.ethernet}:cable")
             return "\n".join(rows) + "\n"
+        if "list" in args:
+            return "no:vecino\nyes:Casa\\:5G\n"
         if args == ["radio", "wifi"]:
             return self.radio + "\n"
+        if args[-3:] == ["connection", "up", HOTSPOT_SSID]:
+            self.wifi, self.connection = "connected", HOTSPOT_SSID
         return ""
 
     def wait(self, seconds):
@@ -89,11 +99,12 @@ def test_failure_is_reported():
     assert setup.finished and not setup.hotspot and setup.error == "fallo simulado"
 
 
-def test_raspberry_detection(tmp_path):
-    model = tmp_path / "model"
-    model.write_text("Raspberry Pi 3 Model B\x00")
-    assert is_raspberry_pi(model)
-    assert not is_raspberry_pi(tmp_path / "missing")
+def test_describe_network_reports_mode_and_ssid():
+    wlan = FakeNmcli(wifi="connected", connection="preconfigured")
+    assert describe_network(wlan.run) == NetworkInfo("wlan", "Casa:5G")
+    assert describe_network(FakeNmcli(ethernet="connected").run) == NetworkInfo("cable")
+    assert describe_network(FakeNmcli(wifi="unavailable").run) == NetworkInfo("none")
+    assert describe_network(FakeNmcli(fail="status").run) is None
 
 
 def _screen_flow(fake):
@@ -115,7 +126,7 @@ def test_lobby_shows_hotspot_after_setup():
     manager, _ = _screen_flow(FakeNmcli())
     assert manager.state == ScreenState.LOBBY
     assert manager.lobby_renderer.url == "http://10.42.0.1:8080"
-    assert manager.lobby_renderer.wifi_name == HOTSPOT_SSID
+    assert manager.lobby_renderer.network == NetworkInfo("adhoc", HOTSPOT_SSID)
 
 
 def test_error_stays_on_screen_until_confirmed():
@@ -126,4 +137,4 @@ def test_error_stays_on_screen_until_confirmed():
     host = Player(id="host", number=0, name="Host", color="#FFFFFF", shape="star",
                   connected_at=0.0, last_ping_at=0.0, is_capitan=True)
     assert manager.handle_input(host, "press", button="a")
-    assert manager.state == ScreenState.LOBBY and manager.lobby_renderer.wifi_name is None
+    assert manager.state == ScreenState.LOBBY and manager.lobby_renderer.network.mode == "none"

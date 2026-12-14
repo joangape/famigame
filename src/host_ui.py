@@ -7,6 +7,7 @@ import pygame
 import qrcode
 
 from src.audio import SoundEngine, get_sound_engine
+from src.network import NetworkInfo
 from src.state import Player
 
 BG_CREAM = (255, 248, 231)  # #FFF8E7
@@ -236,12 +237,10 @@ class LobbyRenderer:
         self.warning_message: str | None = None
         self.warning_until: float = 0.0
         self._cached_players: list[Player] = []
-        self.wifi_name: str | None = None
+        self.network: NetworkInfo | None = None
 
-    def set_url(self, url: str, wifi_name: str | None = None) -> None:
-        """`wifi_name` solo cuando los móviles deben unirse a la WiFi de la propia consola."""
+    def set_url(self, url: str) -> None:
         self.url = url
-        self.wifi_name = wifi_name
         self.qr_surface = generate_qr_surface(url, size=500)
         self._cached_qr_scaled = None
 
@@ -382,9 +381,10 @@ class LobbyRenderer:
 
         step_y = qr_frame.bottom + int(16 * scale)
         steps = ["1. Escanea el QR con tu móvil", "2. Pulsa ¡Conectarme!"]
-        if self.wifi_name:
+        network = self.network
+        if network and network.mode == "adhoc":
             steps = [
-                f"1. Conéctate al WiFi «{self.wifi_name}»",
+                f"1. Conéctate al WiFi «{network.ssid}»",
                 "2. Escanea el QR y pulsa ¡Conectarme!",
                 "Si avisa «sin Internet», sigue conectado",
             ]
@@ -392,6 +392,23 @@ class LobbyRenderer:
             st = self._font(int(16 * scale), bold=True).render(step_txt, True, INK_DARK)
             screen.blit(st, st.get_rect(centerx=card_rect.centerx, top=step_y))
             step_y += int(26 * scale)
+
+        if network:
+            lines = {
+                "adhoc": ("MODO ADHOC", f"WiFi propia: {network.ssid}"),
+                "wlan": ("MODO WLAN", f"WiFi: {network.ssid}"),
+                "cable": ("RED POR CABLE", ""),
+                "none": ("SIN RED", "Los móviles no podrán conectarse"),
+            }[network.mode]
+            line_y = card_rect.bottom - int(108 * scale)
+            for i, text in enumerate(lines):
+                font = self._font(int((18 if i == 0 else 15) * scale), bold=True)
+                # Un SSID puede tener 32 caracteres: se recorta al ancho de la tarjeta.
+                while text and font.size(text)[0] > card_rect.width - int(28 * scale):
+                    text = text[:-2] + "…"
+                surf = font.render(text, True, ACCENT_CORAL if network.mode == "none" else INK_DARK)
+                screen.blit(surf, surf.get_rect(centerx=card_rect.centerx, top=line_y))
+                line_y += int(24 * scale)
 
         pill_rect = pygame.Rect(
             card_rect.x + int(18 * scale),
