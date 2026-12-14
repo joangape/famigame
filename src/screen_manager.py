@@ -33,6 +33,7 @@ from src.minigames.manager import MinigameManager
 from src.minigames.paint_floor import PAINT_FLOOR_INFO, PaintFloorMinigame
 from src.minigames.reflexes import REFLEXES_INFO, ReflexesMinigame
 from src.minigames.sinking_floor import SINKING_FLOOR_INFO, SinkingFloorMinigame
+from src.minigames.snakes import SNAKES_INFO, SnakesMinigame
 from src.minigames.sumo import SUMO_INFO, SumoMinigame
 from src.minigames.tank_battle import TANK_BATTLE_INFO, TankBattleMinigame
 from src.network import HOTSPOT_SSID, NetworkSetup
@@ -115,6 +116,7 @@ class HostScreenManager:
             self.minigame_manager.register(HotPotatoMinigame, HOT_POTATO_INFO)
             self.minigame_manager.register(SumoMinigame, SUMO_INFO)
             self.minigame_manager.register(ReflexesMinigame, REFLEXES_INFO)
+            self.minigame_manager.register(SnakesMinigame, SNAKES_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():

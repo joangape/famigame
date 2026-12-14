@@ -242,6 +242,12 @@ Son 8 rondas: tras una espera al azar (de 1,5 a 5 s) la tele muestra **A**, **B*
 
 ---
 
+### Minijuego: Serpientes
+
+Cada jugador sale desde el borde de una rejilla de 64x36 celdas, avanza sin parar (12 celdas por segundo, tras 1 s de margen) y deja un rastro permanente; quien choca con un rastro o con el borde queda eliminado. La cruceta solo gira (sin media vuelta) y guarda el giro siguiente y uno más. **[A]** es un turbo al doble de velocidad durante 1 s (recarga de 4 s) y **[B]** prepara un salto de 0,5 s que pasa por encima del primer rastro de una celda que haya delante (recarga de 6 s). Si dos cabezas entran a la vez en la misma celda, caen las dos. Desde los 90 s la velocidad aumenta. El móvil vibra al chocar. Gana la última serpiente; puntos por orden de eliminación: 100, 60, 40 y 20.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -283,7 +289,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (TODO).
+- **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (TODO).
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (TODO).
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (TODO).
