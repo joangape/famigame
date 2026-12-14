@@ -431,7 +431,7 @@ def _select_renderer(count: int):
     return renderer
 
 
-@pytest.mark.parametrize("count,columns", [(1, 1), (5, 3), (6, 3), (8, 4), (12, 4), (15, 5)])
+@pytest.mark.parametrize("count,columns", [(1, 1), (5, 3), (6, 3), (8, 4), (12, 4), (15, 5), (16, 6), (17, 6)])
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
 def test_game_select_grid_fits_screen(count, columns, size):
     pygame.init()

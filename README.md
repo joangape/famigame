@@ -272,6 +272,18 @@ Cada jugador pesca desde su muelle en un estanque común: con la cruceta mueve l
 
 ---
 
+### Juegos cooperativos
+
+En los juegos marcados con **COOP** todos forman un solo equipo: ganan o pierden juntos. Los puntos de torneo son una base igual para todos (50 más 10 por estrella si se cumple el objetivo; si no, hasta 20 según lo conseguido) y un extra según la aportación de cada uno (20, 15, 10 y 5 al resto; 0 a quien no aporta nada). La pantalla de resultados muestra además un cartel con las estrellas del equipo. La parte común está en `src/minigames/coop.py`.
+
+---
+
+### Minijuego: La Mudanza (cooperativo)
+
+Entre todos hay que llevar un sofá hasta el camión. Manteniendo **[A]** junto a un asa se agarra y la cruceta empuja desde ella: hace falta que empuje hacia el mismo lado algo menos de la mitad del grupo, y empujando en sentidos opuestos desde los extremos el sofá gira. Por las puertas estrechas solo cabe de frente, y quien se quedaría dentro de una pared se suelta. Cada golpe fuerte contra una pared cuenta: con 0-1 golpes son 3 estrellas, con 2-4 son 2 y con 5 o más, 1. Si el sofá llega con más de 40 s por delante se puede cargar además una estantería, que da una estrella más (hasta 3). Hay 120 s y tres casas distintas.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -318,5 +330,5 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-026](harness/tasks/TASK-026-minigame-moving-day.md)**: Minijuego cooperativo La Mudanza (TODO).
+- **[TASK-026](harness/tasks/TASK-026-minigame-moving-day.md)**: Minijuego cooperativo La Mudanza (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-027](harness/tasks/TASK-027-minigame-firefighters.md)**: Minijuego cooperativo Bomberos (TODO).

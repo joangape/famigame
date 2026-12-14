@@ -1,6 +1,6 @@
 # TASK-026: Minijuego La Mudanza
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 - **Epic**: EPIC-07
 
@@ -65,9 +65,18 @@ Entre todos hay que llevar un sofá por los pasillos de una casa hasta el camió
 - Desconexiones a mitad de partida sin errores.
 - Render a 720p y 1080p con 2 y 8 jugadores.
 
+## Decisiones tomadas al implementarlo
+- **Un solo jugador conectado** (tras desconexiones): no se aplica el mínimo de `1,2 · F`, o no podría mover el sofá nunca.
+- **Masa** proporcional al número de conectados (mínimo 2), para que la velocidad no dependa del tamaño del grupo.
+- **Estantería**: pesa la mitad (`F_s = 0,2 · N · F`, con el mismo mínimo). Con solo 4 asas y el peso completo, 8 jugadores no podrían girarla.
+- **Si no da tiempo a la estantería**, la mudanza sigue contando como completada: solo se pierde la estrella extra.
+- **Aportación**: el trabajo se mide con la velocidad del asa (`v + ω × r`), así que girar también puntúa.
+- **Par**: se calcula con el asa en el borde del mueble. Quien va agarrado queda 16 unidades por fuera y choca con las paredes con un radio algo menor (15 en vez de 20), para que quepan los dos lados por una puerta.
+- **Medidas**: jugador de radio 20, sofá de 132 × 44, puertas de 120 y pasillos de 160 o más.
+
 ## Criterios de Aceptación
-- [ ] Mecánica y fin de partida descritos arriba.
-- [ ] Infraestructura cooperativa de EPIC-07, si no existe ya.
-- [ ] Desconexiones a mitad de partida sin errores.
-- [ ] Pruebas unitarias y render a 720p y 1080p.
+- [x] Mecánica y fin de partida descritos arriba.
+- [x] Infraestructura cooperativa de EPIC-07, si no existe ya.
+- [x] Desconexiones a mitad de partida sin errores.
+- [x] Pruebas unitarias y render a 720p y 1080p.
 - [ ] Probado con móviles reales.

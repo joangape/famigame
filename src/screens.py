@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from typing import TYPE_CHECKING
 import pygame
 
 from src.host_ui import (
@@ -19,6 +20,9 @@ from src.host_ui import (
     hex_to_rgb,
 )
 from src.state import Player
+
+if TYPE_CHECKING:
+    from src.minigames.coop import TeamResult
 
 
 def _draw_neobrutalist_background(screen: pygame.Surface, w: int, h: int) -> None:
@@ -72,6 +76,7 @@ class MinigameInfo:
     instructions: str
     controls_hint: str
     duration: float = 3.0
+    cooperative: bool = False  # todos forman un solo equipo (EPIC-07)
 
 
 class IntroRenderer:
@@ -562,6 +567,7 @@ class LeaderboardRenderer:
             pygame.font.init()
         self.scores: list[PlayerScore] = []
         self.is_final: bool = False
+        self.team_result: TeamResult | None = None
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
 
     def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
@@ -573,8 +579,14 @@ class LeaderboardRenderer:
             self._fonts[key] = font
         return self._fonts[key]
 
-    def set_scores(self, scores: list[PlayerScore], is_final: bool = False) -> None:
+    def set_scores(
+        self,
+        scores: list[PlayerScore],
+        is_final: bool = False,
+        team_result: TeamResult | None = None,
+    ) -> None:
         self.is_final = is_final
+        self.team_result = team_result
         sorted_scores = sorted(scores, key=lambda s: s.total_score, reverse=True)
         for i, s in enumerate(sorted_scores):
             s.rank = i + 1
@@ -603,7 +615,9 @@ class LeaderboardRenderer:
         _draw_neobrutalist_background(screen, w, h)
 
         card_w = int(min(920 * scale, w * 0.92))
-        card_h = int(min(580 * scale, h * 0.88))
+        # Con cartel de equipo hace falta más alto para que quepan las filas.
+        team = self.team_result
+        card_h = int(min(660 * scale, h * 0.93) if team else min(580 * scale, h * 0.88))
         card_x = (w - card_w) // 2
         card_y = int(24 * scale)
         card_rect = pygame.Rect(card_x, card_y, card_w, card_h)
@@ -652,13 +666,22 @@ class LeaderboardRenderer:
         )
         screen.blit(title_surf, title_surf.get_rect(center=banner_rect.center))
 
+        team_h = 0
+        if team is not None:
+            team_rect = pygame.Rect(
+                card_x + int(16 * scale), banner_rect.bottom + int(10 * scale),
+                card_w - int(32 * scale), int(92 * scale),
+            )
+            self._render_team_banner(screen, team, team_rect, scale)
+            team_h = team_rect.height + int(10 * scale)
+
         visible_scores = self.scores[:8]
         if visible_scores:
             max_score = max([s.total_score for s in self.scores] + [1])
             if max_score <= 0:
                 max_score = 1
 
-            content_top = banner_rect.bottom + int(12 * scale)
+            content_top = banner_rect.bottom + team_h + int(12 * scale)
             footer_h = int(50 * scale)
             avail_h = card_rect.bottom - footer_h - content_top
             n = len(visible_scores)
@@ -859,6 +882,37 @@ class LeaderboardRenderer:
                 centery=foot_rect.centery,
             ),
         )
+
+
+    def _render_team_banner(
+        self, screen: pygame.Surface, team: TeamResult, rect: pygame.Rect, scale: float
+    ) -> None:
+        """Cartel de los juegos cooperativos: titular, estrellas y detalles."""
+        _draw_shadow_card(
+            screen, rect,
+            fill=ACCENT_MINT if team.success else ACCENT_CORAL,
+            radius=int(14 * scale), shadow_offset=max(2, int(4 * scale)),
+            border_width=max(2, int(3 * scale)),
+        )
+        stars_w = int(190 * scale)
+        text_w = rect.width - stars_w - int(32 * scale)
+        size = int(30 * scale)
+        font = self._font(size)
+        while font.size(team.headline)[0] > text_w and size > 12:
+            size -= 2
+            font = self._font(size)
+        left = rect.x + int(20 * scale)
+        headline = font.render(team.headline, True, INK_DARK)
+        screen.blit(headline, headline.get_rect(midleft=(left, rect.y + int(32 * scale))))
+        details = self._font(int(17 * scale)).render("   ·   ".join(team.details), True, INK_DARK)
+        screen.blit(details, details.get_rect(midleft=(left, rect.y + int(68 * scale))))
+
+        outer = 25 * scale
+        for i in range(3):
+            cx = rect.right - stars_w + int((36 + i * 58) * scale)
+            points = _star_points(cx, rect.centery, outer, outer * 0.48, 5)
+            pygame.draw.polygon(screen, ACCENT_YELLOW if i < team.stars else CARD_WHITE, points)
+            pygame.draw.polygon(screen, INK_DARK, points, width=max(2, int(3 * scale)))
 
 
 class PodiumRenderer:
@@ -1222,7 +1276,9 @@ class GameSelectRenderer:
         count = len(self.games)
         if count <= 6:
             return max(1, min(count, 3))
-        return 4 if count <= 12 else 5
+        if count <= 12:
+            return 4
+        return 5 if count <= 15 else 6
 
     def move(self, direction: str | None) -> bool:
         """Izquierda/derecha recorren la lista; arriba/abajo, la columna de la cuadrícula."""
@@ -1258,6 +1314,15 @@ class GameSelectRenderer:
             for i in range(len(self.games))
         ]
 
+    def _render_coop_tag(self, screen: pygame.Surface, card: pygame.Rect, scale: float) -> None:
+        """Pegatina «COOP» montada sobre el borde de arriba de la tarjeta."""
+        tag = pygame.Rect(0, 0, int(58 * scale), int(20 * scale))
+        tag.midright = (card.right - int(8 * scale), card.top)
+        _draw_shadow_card(screen, tag, fill=ACCENT_CORAL, radius=tag.height // 2,
+                          shadow_offset=2, border_width=max(2, int(2 * scale)))
+        text = _scaled_font(self._fonts, int(12 * scale)).render("COOP", True, INK_DARK)
+        screen.blit(text, text.get_rect(center=tag.center))
+
     def render(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
         w, h = screen.get_size()
         scale = min(w / 1280.0, h / 720.0)
@@ -1280,13 +1345,21 @@ class GameSelectRenderer:
                 radius=int(16 * scale), shadow_offset=int((10 if selected else 5) * scale),
                 border_width=max(3, int((6 if selected else 3) * scale)),
             )
-            font = _scaled_font(self._fonts, int(24 * scale))
             badge_h = int(24 * scale)
             # El título se centra en el hueco que deja la marca de jugado.
             area_h = card.height - (badge_h if played else 0)
-            lines = _wrap_lines(game.title, font, card.width - int(24 * scale))
+            text_w = card.width - int(20 * scale)
+            # Con muchos juegos las tarjetas son estrechas: se reduce la letra.
+            for size in (24, 21, 18, 16):
+                font = _scaled_font(self._fonts, int(size * scale))
+                lines = _wrap_lines(game.title, font, text_w)
+                if (len(lines) * font.get_linesize() <= area_h - int(8 * scale)
+                        and all(font.size(line)[0] <= text_w for line in lines)):
+                    break
             top = card.y + max(int(6 * scale), (area_h - len(lines) * font.get_linesize()) // 2)
-            _blit_wrapped(screen, game.title, font, card.centerx, top, card.width - int(24 * scale))
+            _blit_wrapped(screen, game.title, font, card.centerx, top, text_w)
+            if game.cooperative:
+                self._render_coop_tag(screen, card, scale)
             if played:
                 badge = pygame.Rect(0, 0, int(96 * scale), badge_h)
                 badge.midbottom = (card.centerx, card.bottom - int(8 * scale))

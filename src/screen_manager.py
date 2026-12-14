@@ -36,7 +36,9 @@ from src.minigames.king_of_the_hill import (
     KingOfTheHillMinigame,
 )
 from src.minigames.manager import MinigameManager
+from src.minigames.coop import TeamResult
 from src.minigames.memory_race import MEMORY_RACE_INFO, MemoryRaceMinigame
+from src.minigames.moving_day import MOVING_DAY_INFO, MovingDayMinigame
 from src.minigames.paint_floor import PAINT_FLOOR_INFO, PaintFloorMinigame
 from src.minigames.reflexes import REFLEXES_INFO, ReflexesMinigame
 from src.minigames.sinking_floor import SINKING_FLOOR_INFO, SinkingFloorMinigame
@@ -128,6 +130,7 @@ class HostScreenManager:
             self.minigame_manager.register(MemoryRaceMinigame, MEMORY_RACE_INFO)
             self.minigame_manager.register(KingOfTheHillMinigame, KING_OF_THE_HILL_INFO)
             self.minigame_manager.register(FishingMinigame, FISHING_INFO)
+            self.minigame_manager.register(MovingDayMinigame, MOVING_DAY_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():
@@ -234,8 +237,11 @@ class HostScreenManager:
         is_final = all(
             info.id in self.played_ids for info in self.minigame_manager.get_registered()
         )
+        team = game.get_team_result() if hasattr(game, "get_team_result") else None
         self.finish_minigame(
-            self.minigame_manager.record_round_scores(scores), is_final=is_final
+            self.minigame_manager.record_round_scores(scores),
+            is_final=is_final,
+            team_result=team,
         )
 
     def start_minigame(self, minigame: MinigameInfo, now: float | None = None) -> None:
@@ -273,11 +279,16 @@ class HostScreenManager:
             except KeyError:
                 self.active_game = None
 
-    def finish_minigame(self, scores: list[PlayerScore], is_final: bool = False) -> None:
+    def finish_minigame(
+        self,
+        scores: list[PlayerScore],
+        is_final: bool = False,
+        team_result: TeamResult | None = None,
+    ) -> None:
         self.paused = False
         self.scores = scores
         self.is_final_round = is_final
-        self.leaderboard_renderer.set_scores(scores, is_final=is_final)
+        self.leaderboard_renderer.set_scores(scores, is_final=is_final, team_result=team_result)
         self.state = ScreenState.RESULTS
         self.sound_engine.play("score")
 

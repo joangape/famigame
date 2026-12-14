@@ -5,6 +5,7 @@ import pygame
 
 import src.host_ui  # Resolves circular dependency between host_ui and screens
 from src.audio import SoundEngine, get_sound_engine
+from src.minigames.coop import TeamResult
 from src.screens import MinigameInfo, PlayerScore
 from src.state import Player
 
@@ -70,6 +71,13 @@ class BaseMinigame(abc.ABC):
         Los minijuegos sin sonidos en el móvil no necesitan sobrescribirlo.
         """
         return []
+
+    def get_team_result(self) -> TeamResult | None:
+        """
+        Resultado de equipo de un minijuego cooperativo, para el cartel de la
+        pantalla de resultados. Los juegos competitivos devuelven None.
+        """
+        return None
 
     @abc.abstractmethod
     def update(self, dt: float) -> None:
