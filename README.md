@@ -250,3 +250,13 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-013](harness/tasks/TASK-013-wifi-hotspot.md)**: Jugar sin red WiFi con punto de acceso propio (IN_PROGRESS, pendiente de probar en Raspberry Pi 3).
 - **[TASK-014](harness/tasks/TASK-014-minigame-football.md)**: Minijuego Partido de Fútbol (DONE).
 - **[TASK-015](harness/tasks/TASK-015-minigame-tank-battle.md)**: Minijuego Pelea de Tanques (DONE).
+- **[TASK-016](harness/tasks/TASK-016-minigame-sinking-floor.md)**: Minijuego Suelo que se Hunde (TODO).
+- **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (TODO).
+- **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (TODO).
+- **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (TODO).
+- **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (TODO).
+- **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (TODO).
+- **[TASK-022](harness/tasks/TASK-022-minigame-catcher.md)**: Minijuego Recolector (TODO).
+- **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (TODO).
+- **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (TODO).
+- **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (TODO).
