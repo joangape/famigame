@@ -48,6 +48,8 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
   - Cada jugador controla una retícula en pantalla para disparar a discos menguantes.
 - [x] **[TASK-010: Minijuego Treadmill Dash](../tasks/TASK-010-minigame-treadmill-dash.md)** (DONE):
   - Carrera de obstáculos en cinta transportadora con saltos y agachadas.
+- [x] **[TASK-014: Minijuego Partido de Fútbol](../tasks/TASK-014-minigame-football.md)** (DONE):
+  - Partido por equipos sorteados; gana el primero que marque 3 goles.
 
 ---
 
@@ -70,3 +72,8 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
 - **Mecánica**: cada jugador corre por su carril, salta cajas con [A] y se agacha bajo vigas con [B]. Un tropiezo aturde y la cinta lo arrastra.
 - **Duración**: gana el primero en llegar a la meta; a los 45 segundos, quien vaya más adelante.
 - **Puntuación**: según el puesto, 100, 60, 40 y 20 puntos.
+
+### 4. Partido de Fútbol — `src/minigames/football.py`
+- **Mecánica**: equipos sorteados al azar (como mucho un jugador de diferencia). Cada jugador empuja la pelota al chocar con ella y la chuta con [A] si está dentro de su zona de impacto, igual para todos.
+- **Física**: jugadores con aceleración y frenado que no se solapan; pelota con rozamiento que rebota en bandas y postes.
+- **Fin**: el primer equipo con 3 goles. Puntos: ganadores 100, perdedores 40.

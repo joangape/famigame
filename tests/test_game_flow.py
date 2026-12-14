@@ -72,32 +72,31 @@ def test_roster_is_locked_until_back_to_lobby(table):
     assert state.add_player("Intruso") is not None
 
 
+def _finish(game) -> None:
+    if hasattr(game, "goals"):
+        game.goals["left"] = 3  # el fútbol termina por goles, no por tiempo
+    else:
+        game.elapsed = 999.0
+
+
 def test_podium_after_every_game_then_scores_reset(table):
     manager, state, capitan, other = table
     _to_select(manager, state, capitan)
+    games = [g.id for g in manager.minigame_manager.get_registered()]
+    assert len(games) == 4
 
-    _play(manager, state, capitan)
-    manager.active_game.elapsed = 999.0
-    manager.update(1.0)
-    assert manager.state == ScreenState.RESULTS and not manager.is_final_round
-    _press(state, capitan)
-    assert manager.state == ScreenState.GAME_SELECT
-    assert manager.select_renderer.selected_game.id == "disk_shooter"
-    _press(state, capitan, "b")
-    assert manager.state == ScreenState.GAME_SELECT  # con puntos ya no se vuelve
+    for i, game_id in enumerate(games):
+        assert manager.select_renderer.selected_game.id == game_id
+        _play(manager, state, capitan)
+        _finish(manager.active_game)
+        manager.update(1.0 + i)
+        assert manager.state == ScreenState.RESULTS
+        assert manager.is_final_round == (i == len(games) - 1)
+        _press(state, capitan)
+        if i == 0:
+            _press(state, capitan, "b")
+            assert manager.state == ScreenState.GAME_SELECT  # con puntos ya no se vuelve
 
-    _play(manager, state, capitan)
-    manager.active_game.elapsed = 999.0
-    manager.update(1.1)
-    assert not manager.is_final_round
-    _press(state, capitan)
-    assert manager.select_renderer.selected_game.id == "treadmill_dash"
-
-    _play(manager, state, capitan)
-    manager.active_game.elapsed = 999.0
-    manager.update(1.2)
-    assert manager.is_final_round
-    _press(state, capitan)
     assert manager.state == ScreenState.PODIUM
     _press(state, capitan)
     assert manager.state == ScreenState.LOBBY

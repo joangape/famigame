@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.minigames.base import BaseMinigame
 from src.minigames.bomb_dodge import BOMB_DODGE_INFO, BombDodgeMinigame
 from src.minigames.disk_shooter import DISK_SHOOTER_INFO, DiskShooterMinigame
+from src.minigames.football import FOOTBALL_INFO, FootballMinigame
 from src.minigames.manager import MinigameManager
 from src.minigames.treadmill_dash import TREADMILL_DASH_INFO, TreadmillDashMinigame
 
@@ -15,6 +16,8 @@ __all__ = [
     "DISK_SHOOTER_INFO",
     "TreadmillDashMinigame",
     "TREADMILL_DASH_INFO",
+    "FootballMinigame",
+    "FOOTBALL_INFO",
 ]
 
 

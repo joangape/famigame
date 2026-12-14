@@ -202,6 +202,12 @@ Cada jugador corre por su carril sobre una cinta que va hacia atrás y avanza po
 
 ---
 
+### Minijuego: Partido de Fútbol
+
+Los jugadores se reparten al azar en dos equipos, ROJO y AZUL (si son impares, uno tiene un jugador más). Con la cruceta se mueven; al chocar con la pelota la empujan y con **[A]** la chutan si está dentro de su zona de impacto, un círculo igual para todos. La pelota rebota en las bandas, no hay fuera. Gana el primer equipo que marque 3 goles.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -236,3 +242,4 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-010](harness/tasks/TASK-010-minigame-treadmill-dash.md)**: Minijuego Treadmill Dash (Carrera de Obstáculos en la Cinta) (DONE).
 - **[TASK-012](harness/tasks/TASK-012-game-select-pause-podium.md)**: Selección de Juego, Pausa y Podio Final (DONE).
 - **[TASK-013](harness/tasks/TASK-013-wifi-hotspot.md)**: Jugar sin red WiFi con punto de acceso propio (IN_PROGRESS, pendiente de probar en Raspberry Pi 3).
+- **[TASK-014](harness/tasks/TASK-014-minigame-football.md)**: Minijuego Partido de Fútbol (DONE).
