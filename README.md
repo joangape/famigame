@@ -155,7 +155,7 @@ Cualquiera al alcance puede unirse a una red abierta y llegar a los servicios de
 ### Ciclo de Estados de Pantalla (HostScreenManager)
 El host gestiona el flujo visual completo mediante una máquina de estados desacoplada:
 1. **Lobby**: Sala de espera con código QR y lista de jugadores. Cuando el capitán acepta, la lista queda cerrada.
-2. **Selección de juego**: El capitán elige con la cruceta y [A]. Antes del primer juego puede volver al lobby con [B].
+2. **Selección de juego**: Los juegos se muestran en cuadrícula, con las instrucciones del seleccionado. El capitán elige con la cruceta (izquierda/derecha recorren la lista, arriba/abajo cambian de fila) y [A]. Antes del primer juego puede volver al lobby con [B].
 3. **Intro**: Presentación del minijuego con instrucciones y pistas de control.
 4. **Countdown**: Cuenta atrás (3, 2, 1... ¡YA!).
 5. **Game**: Minijuego activo, con paso físico protegido (`dt <= 0.05s`). El capitán puede pausarlo.
@@ -214,6 +214,12 @@ Todos contra todos. La cruceta funciona como un tanque: arriba avanza, abajo ret
 
 ---
 
+### Minijuego: Suelo que se Hunde
+
+Las baldosas que se pisan se agrietan y caen 0,8 s después, dejando un agujero; quien tiene el centro sobre uno queda eliminado. Con la cruceta se mueven y con **[A]** dan un salto corto (recarga de 2 s) que cruza un agujero de una baldosa y pasa por encima de los demás. En el suelo los jugadores chocan y se pueden empujar. Hay 1,5 s de margen al empezar y, desde los 30 s, el suelo se derrumba solo desde los bordes. Gana el último en pie; a los 60 s los supervivientes empatan. Puntos por orden de caída: 100, 60, 40 y 20.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -250,7 +256,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-013](harness/tasks/TASK-013-wifi-hotspot.md)**: Jugar sin red WiFi con punto de acceso propio (IN_PROGRESS, pendiente de probar en Raspberry Pi 3).
 - **[TASK-014](harness/tasks/TASK-014-minigame-football.md)**: Minijuego Partido de Fútbol (DONE).
 - **[TASK-015](harness/tasks/TASK-015-minigame-tank-battle.md)**: Minijuego Pelea de Tanques (DONE).
-- **[TASK-016](harness/tasks/TASK-016-minigame-sinking-floor.md)**: Minijuego Suelo que se Hunde (TODO).
+- **[TASK-016](harness/tasks/TASK-016-minigame-sinking-floor.md)**: Minijuego Suelo que se Hunde (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (TODO).
 - **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (TODO).
 - **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (TODO).

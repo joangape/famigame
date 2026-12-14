@@ -1175,6 +1175,17 @@ def _scaled_font(cache: dict[int, pygame.font.Font], size: int) -> pygame.font.F
     return cache[size]
 
 
+def _wrap_lines(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
+    lines: list[str] = [""]
+    for word in text.split():
+        candidate = f"{lines[-1]} {word}".strip()
+        if lines[-1] and font.size(candidate)[0] > max_width:
+            lines.append(word)
+        else:
+            lines[-1] = candidate
+    return lines
+
+
 def _blit_wrapped(
     screen: pygame.Surface,
     text: str,
@@ -1183,14 +1194,7 @@ def _blit_wrapped(
     top: int,
     max_width: int,
 ) -> None:
-    lines: list[str] = [""]
-    for word in text.split():
-        candidate = f"{lines[-1]} {word}".strip()
-        if lines[-1] and font.size(candidate)[0] > max_width:
-            lines.append(word)
-        else:
-            lines[-1] = candidate
-    for i, line in enumerate(lines):
+    for i, line in enumerate(_wrap_lines(text, font, max_width)):
         surf = font.render(line, True, INK_DARK)
         screen.blit(surf, surf.get_rect(centerx=centerx, top=top + i * font.get_linesize()))
 
@@ -1213,12 +1217,46 @@ class GameSelectRenderer:
     def selected_game(self) -> MinigameInfo | None:
         return self.games[self.selected_index] if self.games else None
 
+    @property
+    def columns(self) -> int:
+        count = len(self.games)
+        if count <= 6:
+            return max(1, min(count, 3))
+        return 4 if count <= 12 else 5
+
     def move(self, direction: str | None) -> bool:
-        step = {"left": -1, "up": -1, "right": 1, "down": 1}.get(direction or "")
-        if step is None or not self.games:
+        """Izquierda/derecha recorren la lista; arriba/abajo, la columna de la cuadrícula."""
+        if direction not in ("left", "right", "up", "down") or not self.games:
             return False
-        self.selected_index = (self.selected_index + step) % len(self.games)
-        return True
+        count = len(self.games)
+        step = -1 if direction in ("left", "up") else 1
+        if direction in ("left", "right"):
+            self.selected_index = (self.selected_index + step) % count
+            return True
+        cols = self.columns
+        row, col = divmod(self.selected_index, cols)
+        rows_in_column = (count - col + cols - 1) // cols
+        target = ((row + step) % rows_in_column) * cols + col
+        moved = target != self.selected_index
+        self.selected_index = target
+        return moved
+
+    def card_rects(self, w: int, h: int) -> list[pygame.Rect]:
+        """Posición de cada juego en la cuadrícula, sin el realce del seleccionado."""
+        scale = min(w / 1280.0, h / 720.0)
+        cols = self.columns
+        rows = max(1, (len(self.games) + cols - 1) // cols)
+        gap = int(18 * scale)
+        card_w = min(int(340 * scale), (w - int(80 * scale) - gap * (cols - 1)) // cols)
+        area_top, area_h = int(108 * scale), int(336 * scale)
+        card_h = min(int(150 * scale), (area_h - gap * (rows - 1)) // rows)
+        left = (w - (card_w * cols + gap * (cols - 1))) // 2
+        top = area_top + (area_h - (card_h * rows + gap * (rows - 1))) // 2
+        return [
+            pygame.Rect(left + (i % cols) * (card_w + gap), top + (i // cols) * (card_h + gap),
+                        card_w, card_h)
+            for i in range(len(self.games))
+        ]
 
     def render(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
         w, h = screen.get_size()
@@ -1226,51 +1264,63 @@ class GameSelectRenderer:
         _draw_neobrutalist_background(screen, w, h)
 
         title = _scaled_font(self._fonts, int(44 * scale)).render("ELIGE UN JUEGO", True, INK_DARK)
-        screen.blit(title, title.get_rect(centerx=w // 2, centery=int(70 * scale)))
+        screen.blit(title, title.get_rect(centerx=w // 2, centery=int(58 * scale)))
 
-        count = max(1, len(self.games))
-        gap = int(28 * scale)
-        card_w = min(int(440 * scale), (w - int(80 * scale) - gap * (count - 1)) // count)
-        card_h = int(330 * scale)
-        x = (w - (card_w * count + gap * (count - 1))) // 2
-        for i, game in enumerate(self.games):
+        rects = self.card_rects(w, h)
+        # El seleccionado se dibuja el último para que su sombra quede por encima.
+        for i in sorted(range(len(rects)), key=lambda n: n == self.selected_index):
+            game, card = self.games[i], rects[i]
             selected = i == self.selected_index
-            lift = int(14 * scale) if selected else 0
-            card = pygame.Rect(x, int(150 * scale) - lift, card_w, card_h)
-            x += card_w + gap
+            played = game.id in self.played_ids
+            if selected:
+                card = card.move(0, -int(6 * scale))
             _draw_shadow_card(
-                screen, card, fill=ACCENT_YELLOW if selected else CARD_WHITE,
-                radius=int(22 * scale), shadow_offset=int((12 if selected else 6) * scale),
-                border_width=max(3, int((7 if selected else 4) * scale)),
+                screen, card,
+                fill=ACCENT_YELLOW if selected else (DOT_CREAM if played else CARD_WHITE),
+                radius=int(16 * scale), shadow_offset=int((10 if selected else 5) * scale),
+                border_width=max(3, int((6 if selected else 3) * scale)),
             )
-            text_w = card_w - int(36 * scale)
-            _blit_wrapped(screen, game.title, _scaled_font(self._fonts, int(28 * scale)),
-                          card.centerx, card.y + int(28 * scale), text_w)
-            _blit_wrapped(screen, game.instructions, _scaled_font(self._fonts, int(17 * scale)),
-                          card.centerx, card.y + int(116 * scale), text_w)
-            if game.id in self.played_ids:
-                badge = pygame.Rect(0, 0, int(140 * scale), int(36 * scale))
-                badge.midbottom = (card.centerx, card.bottom - int(18 * scale))
+            font = _scaled_font(self._fonts, int(24 * scale))
+            badge_h = int(24 * scale)
+            # El título se centra en el hueco que deja la marca de jugado.
+            area_h = card.height - (badge_h if played else 0)
+            lines = _wrap_lines(game.title, font, card.width - int(24 * scale))
+            top = card.y + max(int(6 * scale), (area_h - len(lines) * font.get_linesize()) // 2)
+            _blit_wrapped(screen, game.title, font, card.centerx, top, card.width - int(24 * scale))
+            if played:
+                badge = pygame.Rect(0, 0, int(96 * scale), badge_h)
+                badge.midbottom = (card.centerx, card.bottom - int(8 * scale))
                 _draw_shadow_card(screen, badge, fill=ACCENT_MINT, radius=badge.height // 2,
-                                  shadow_offset=2, border_width=max(2, int(3 * scale)))
-                done = _scaled_font(self._fonts, int(16 * scale)).render("JUGADO", True, INK_DARK)
+                                  shadow_offset=2, border_width=max(2, int(2 * scale)))
+                done = _scaled_font(self._fonts, int(13 * scale)).render("JUGADO", True, INK_DARK)
                 screen.blit(done, done.get_rect(center=badge.center))
+
+        game = self.selected_game
+        if game is not None:
+            panel = pygame.Rect(0, 0, int(1120 * scale), int(100 * scale))
+            panel.midtop = (w // 2, int(462 * scale))
+            _draw_shadow_card(screen, panel, fill=CARD_WHITE, radius=int(16 * scale),
+                              shadow_offset=int(5 * scale), border_width=max(2, int(3 * scale)))
+            _render_wrapped_text(
+                screen, game.instructions, _scaled_font(self._fonts, int(20 * scale)), INK_DARK,
+                panel.inflate(-int(40 * scale), -int(16 * scale)), line_spacing=int(4 * scale),
+            )
 
         if players:
             spacing = min(int(120 * scale), (w - int(80 * scale)) // len(players))
             start_x = w // 2 - (len(players) - 1) * spacing // 2
             for i, p in enumerate(players):
-                ax, ay = start_x + i * spacing, int(550 * scale)
-                draw_cute_avatar(screen, (ax, ay), int(26 * scale), p.color, p.shape,
+                ax, ay = start_x + i * spacing, int(605 * scale)
+                draw_cute_avatar(screen, (ax, ay), int(22 * scale), p.color, p.shape,
                                  is_pinging=False, t=now)
                 name = _scaled_font(self._fonts, int(14 * scale)).render(p.name[:10], True, INK_DARK)
-                screen.blit(name, name.get_rect(centerx=ax, centery=ay + int(42 * scale)))
+                screen.blit(name, name.get_rect(centerx=ax, centery=ay + int(38 * scale)))
 
         back = "" if self.played_ids else "   [B] Volver al inicio"
         hint = _scaled_font(self._fonts, int(18 * scale)).render(
             f"Capitán:  Cruceta: elegir   [A] Jugar{back}", True, INK_DARK
         )
-        screen.blit(hint, hint.get_rect(centerx=w // 2, centery=int(670 * scale)))
+        screen.blit(hint, hint.get_rect(centerx=w // 2, centery=int(690 * scale)))
 
 
 class PauseDialogRenderer:

@@ -417,3 +417,55 @@ def test_results_show_greetings():
         assert frame() != quiet
         player.last_ping_at = -100.0
         assert frame() == quiet
+
+
+def _select_renderer(count: int):
+    from src.screens import GameSelectRenderer, MinigameInfo
+
+    renderer = GameSelectRenderer()
+    games = [
+        MinigameInfo(f"g{i}", f"¡Juego de prueba {i}!", "", "Instrucciones. " * 8, "")
+        for i in range(count)
+    ]
+    renderer.set_games(games, {"g1"})
+    return renderer
+
+
+@pytest.mark.parametrize("count,columns", [(1, 1), (5, 3), (6, 3), (8, 4), (12, 4), (15, 5)])
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+def test_game_select_grid_fits_screen(count, columns, size):
+    pygame.init()
+    renderer = _select_renderer(count)
+    assert renderer.columns == columns
+    rects = renderer.card_rects(*size)
+    assert len(rects) == count
+    screen_rect = pygame.Rect((0, 0), size)
+    for i, rect in enumerate(rects):
+        assert screen_rect.contains(rect)
+        assert rect.collidelist(rects[i + 1:]) == -1
+    renderer.render(pygame.Surface(size), [], 0.0)
+
+
+def test_game_select_grid_navigation():
+    renderer = _select_renderer(15)
+    renderer.selected_index = 4
+    renderer.move("right")
+    assert renderer.selected_index == 5  # sigue en la fila siguiente
+    renderer.move("left")
+    assert renderer.selected_index == 4
+    renderer.move("down")
+    assert renderer.selected_index == 9
+    renderer.move("up")
+    renderer.move("up")
+    assert renderer.selected_index == 14  # da la vuelta en la columna
+    assert not renderer.move("none")
+
+
+def test_game_select_navigation_with_incomplete_last_row():
+    renderer = _select_renderer(7)  # 4 columnas: la última tiene una sola fila
+    renderer.selected_index = 3
+    assert not renderer.move("down")
+    assert renderer.selected_index == 3
+    renderer.selected_index = 6
+    assert renderer.move("down")
+    assert renderer.selected_index == 2

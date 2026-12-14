@@ -5,6 +5,7 @@ from src.minigames.bomb_dodge import BOMB_DODGE_INFO, BombDodgeMinigame
 from src.minigames.disk_shooter import DISK_SHOOTER_INFO, DiskShooterMinigame
 from src.minigames.football import FOOTBALL_INFO, FootballMinigame
 from src.minigames.manager import MinigameManager
+from src.minigames.sinking_floor import SINKING_FLOOR_INFO, SinkingFloorMinigame
 from src.minigames.tank_battle import TANK_BATTLE_INFO, TankBattleMinigame
 from src.minigames.treadmill_dash import TREADMILL_DASH_INFO, TreadmillDashMinigame
 
@@ -21,6 +22,8 @@ __all__ = [
     "FOOTBALL_INFO",
     "TankBattleMinigame",
     "TANK_BATTLE_INFO",
+    "SinkingFloorMinigame",
+    "SINKING_FLOOR_INFO",
 ]
 
 

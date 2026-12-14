@@ -1,6 +1,6 @@
 # EPIC-06: Nuevos Minijuegos
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 
 ## Descripción
@@ -14,7 +14,7 @@ Ampliar el catálogo con diez minijuegos más sobre el motor de EPIC-05. Cada un
 
 ## Tareas del Epic
 
-- [ ] **[TASK-016: Suelo que se Hunde](../tasks/TASK-016-minigame-sinking-floor.md)** (TODO): Las baldosas se agrietan al pisarlas y caen poco después. Gana el último jugador que queda en pie.
+- [ ] **[TASK-016: Suelo que se Hunde](../tasks/TASK-016-minigame-sinking-floor.md)** (IN_PROGRESS): Las baldosas se agrietan al pisarlas y caen poco después. Gana el último jugador que queda en pie.
 - [ ] **[TASK-017: Pintar el Suelo](../tasks/TASK-017-minigame-paint-floor.md)** (TODO): Cada jugador pinta las celdas que pisa con su color. Gana quien tiene más superficie pintada al acabar el tiempo.
 - [ ] **[TASK-018: Patata Caliente](../tasks/TASK-018-minigame-hot-potato.md)** (TODO): Un jugador lleva una bomba con cuenta atrás oculta y se la pasa a otro al tocarlo. Al explotar, quien la lleva queda eliminado.
 - [ ] **[TASK-019: Sumo en la Plataforma](../tasks/TASK-019-minigame-sumo.md)** (TODO): Los jugadores se empujan dentro de un ring circular. Quien sale del ring queda eliminado.
