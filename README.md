@@ -318,3 +318,5 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-023](harness/tasks/TASK-023-minigame-memory-race.md)**: Minijuego Carrera de Memoria (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-024](harness/tasks/TASK-024-minigame-king-of-the-hill.md)**: Minijuego Rey de la Colina (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (IN_PROGRESS, pendiente de probar con móviles reales).
+- **[TASK-026](harness/tasks/TASK-026-minigame-moving-day.md)**: Minijuego cooperativo La Mudanza (TODO).
+- **[TASK-027](harness/tasks/TASK-027-minigame-firefighters.md)**: Minijuego cooperativo Bomberos (TODO).
