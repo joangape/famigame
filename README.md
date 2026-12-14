@@ -226,6 +226,12 @@ El suelo es una rejilla de 32x18 celdas y cada jugador pinta de su color las que
 
 ---
 
+### Minijuego: Patata Caliente
+
+Un jugador al azar lleva una bomba con una mecha oculta de 10 a 20 s y se la pasa a otro al tocarlo; quien la acaba de pasar no puede recibirla durante 0,6 s. Con la cruceta se mueven (quien lleva la bomba, un 10 % más rápido) y con **[A]** hacen un dash corto (recarga de 2 s). En los últimos 3 s la bomba parpadea en rojo y la mecha chisporrotea más rápido. El móvil de quien la lleva vibra una vez por segundo. Al explotar queda eliminado y, tras 2 s de pausa, empieza otra ronda. Gana el último en pie. Puntos por orden de eliminación: 100, 60, 40 y 20. Si se desconecta quien la lleva, pasa al jugador más cercano con la misma mecha.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -264,7 +270,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-015](harness/tasks/TASK-015-minigame-tank-battle.md)**: Minijuego Pelea de Tanques (DONE).
 - **[TASK-016](harness/tasks/TASK-016-minigame-sinking-floor.md)**: Minijuego Suelo que se Hunde (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (TODO).
+- **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (TODO).
 - **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (TODO).
 - **[TASK-021](harness/tasks/TASK-021-minigame-snakes.md)**: Minijuego Serpientes (TODO).

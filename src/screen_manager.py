@@ -28,6 +28,7 @@ from src.minigames.disk_shooter import (
     DiskShooterMinigame,
 )
 from src.minigames.football import FOOTBALL_INFO, FootballMinigame
+from src.minigames.hot_potato import HOT_POTATO_INFO, HotPotatoMinigame
 from src.minigames.manager import MinigameManager
 from src.minigames.paint_floor import PAINT_FLOOR_INFO, PaintFloorMinigame
 from src.minigames.sinking_floor import SINKING_FLOOR_INFO, SinkingFloorMinigame
@@ -109,6 +110,7 @@ class HostScreenManager:
             self.minigame_manager.register(TankBattleMinigame, TANK_BATTLE_INFO)
             self.minigame_manager.register(SinkingFloorMinigame, SINKING_FLOOR_INFO)
             self.minigame_manager.register(PaintFloorMinigame, PAINT_FLOOR_INFO)
+            self.minigame_manager.register(HotPotatoMinigame, HOT_POTATO_INFO)
         else:
             self.minigame_manager = minigame_manager
             if not self.minigame_manager.get_registered():
