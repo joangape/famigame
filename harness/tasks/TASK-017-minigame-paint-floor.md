@@ -1,6 +1,6 @@
 # TASK-017: Minijuego Pintar el Suelo
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 - **Epic**: EPIC-06
 
@@ -18,6 +18,7 @@ Cada jugador pinta las celdas que pisa con su color. Gana quien tiene más super
 - Pintar todas las celdas que toca el círculo del jugador, no solo la del centro.
 - Dibujo: superficie en caché con el suelo pintado y solo redibujar las celdas cambiadas, para ir fluido en la Raspberry Pi 3.
 - Jugadores sin colisión entre ellos (es una carrera de áreas) o con colisión suave, a decidir al probar.
+  - Implementado sin colisión; una celda pisada por varios a la vez es del más cercano a su centro.
 - Móvil: vibración corta al lanzar la bomba de pintura.
 
 ## Fin y puntuación
@@ -34,7 +35,7 @@ Cada jugador pinta las celdas que pisa con su color. Gana quien tiene más super
 - Ajustar `tests/test_game_flow.py`, que recorre todos los juegos registrados hasta el podio.
 
 ## Criterios de Aceptación
-- [ ] Mecánica y fin de partida descritos arriba.
-- [ ] Desconexiones a mitad de partida sin errores.
-- [ ] Pruebas unitarias y render a 720p y 1080p.
+- [x] Mecánica y fin de partida descritos arriba.
+- [x] Desconexiones a mitad de partida sin errores.
+- [x] Pruebas unitarias y render a 720p y 1080p.
 - [ ] Probado con móviles reales.

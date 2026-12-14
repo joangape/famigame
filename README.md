@@ -220,6 +220,12 @@ Las baldosas que se pisan se agrietan y caen 0,8 s después, dejando un agujero;
 
 ---
 
+### Minijuego: Pintar el Suelo
+
+El suelo es una rejilla de 32x18 celdas y cada jugador pinta de su color las que pisa, aunque ya fueran de otro. Con la cruceta se mueven, **[A]** lanza una bomba de pintura de 3 celdas de radio (recarga de 6 s) y **[B]** hace un sprint al doble de velocidad durante 1,5 s (recarga de 5 s). No hay choques entre jugadores; si dos pisan la misma celda, es del que está más cerca de su centro. El marcador muestra el porcentaje de cada uno. A los 60 s gana quien tiene más celdas: 100, 60, 40 y 20 puntos. Quien se desconecta deja su pintura, pero queda el último sin puntos.
+
+---
+
 ## 📋 Sistema Embebido de Gestión (Harness)
 
 El proyecto cuenta con un sistema de gestión de tareas, épicas y decisiones de arquitectura (ADRs) integrado en el repositorio:
@@ -257,7 +263,7 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-014](harness/tasks/TASK-014-minigame-football.md)**: Minijuego Partido de Fútbol (DONE).
 - **[TASK-015](harness/tasks/TASK-015-minigame-tank-battle.md)**: Minijuego Pelea de Tanques (DONE).
 - **[TASK-016](harness/tasks/TASK-016-minigame-sinking-floor.md)**: Minijuego Suelo que se Hunde (IN_PROGRESS, pendiente de probar con móviles reales).
-- **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (TODO).
+- **[TASK-017](harness/tasks/TASK-017-minigame-paint-floor.md)**: Minijuego Pintar el Suelo (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-018](harness/tasks/TASK-018-minigame-hot-potato.md)**: Minijuego Patata Caliente (TODO).
 - **[TASK-019](harness/tasks/TASK-019-minigame-sumo.md)**: Minijuego Sumo en la Plataforma (TODO).
 - **[TASK-020](harness/tasks/TASK-020-minigame-reflexes.md)**: Minijuego Reflejos (TODO).
