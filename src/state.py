@@ -69,6 +69,7 @@ class LobbyState:
         self._pause_listener: Callable[[], bool | None] | None = None
         self._roster_locked = False
         self._away: dict[str, Player] = {}
+        self._sound_listener: Callable[[str, str], None] | None = None
 
     def _recalculate_capitan_locked(self) -> None:
         if not self._players:
@@ -143,6 +144,28 @@ class LobbyState:
             return False
         try:
             listener(player_id, pattern)
+        except Exception:
+            return False
+        return True
+
+    def set_sound_listener(
+        self,
+        callback: Callable[[str, str], None] | None,
+    ) -> None:
+        with self._lock:
+            self._sound_listener = callback
+
+    def send_sound(self, player_id: str, name: str) -> bool:
+        """Pide que suene un efecto en el mando de un jugador. Retorna False si no se puede."""
+        with self._lock:
+            if player_id not in self._players:
+                return False
+            listener = self._sound_listener
+
+        if listener is None:
+            return False
+        try:
+            listener(player_id, name)
         except Exception:
             return False
         return True

@@ -63,12 +63,65 @@
     // Ignore storage restrictions
   }
 
+  let alertVibrationUntil = 0;
+
+  // Un número es el toque breve de un botón; una lista es un aviso del juego,
+  // que los toques no deben cortar (cada vibrate() cancela el anterior).
   function vibrate(ms = 15) {
+    if (Array.isArray(ms)) {
+      alertVibrationUntil = Date.now() + ms.reduce((total, part) => total + part, 0);
+    } else if (Date.now() < alertVibrationUntil) {
+      return;
+    }
     if (navigator.vibrate) {
       try {
         navigator.vibrate(ms);
       } catch (_) {}
     }
+  }
+
+  // Efectos sintetizados con Web Audio (sin archivos de sonido).
+  const SFX = {
+    // Golpe de bomba: caída grave y áspera
+    hit: [
+      { type: "sawtooth", from: 440, to: 55, duration: 0.45, volume: 0.5 },
+      { type: "square", from: 160, to: 40, duration: 0.3, volume: 0.35 },
+    ],
+    // Choque entre jugadores: "boing" corto
+    bump: [{ type: "triangle", from: 180, to: 420, duration: 0.14, volume: 0.45 }],
+  };
+  let audioCtx = null;
+
+  // Los navegadores solo permiten sonar tras un gesto del usuario.
+  function unlockAudio() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+      if (!audioCtx) audioCtx = new AudioContextClass();
+      if (audioCtx.state !== "running") audioCtx.resume().catch(() => {});
+    } catch (_) {}
+  }
+
+  ["pointerup", "touchend", "click", "keydown"].forEach((type) => {
+    window.addEventListener(type, unlockAudio, { capture: true, passive: true });
+  });
+
+  function playSfx(name) {
+    const voices = SFX[name];
+    if (!voices || !audioCtx || audioCtx.state !== "running") return;
+    const start = audioCtx.currentTime;
+    voices.forEach(({ type, from, to, duration, volume }) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, start);
+      osc.frequency.exponentialRampToValueAtTime(to, start + duration);
+      gain.gain.setValueAtTime(volume, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
+    });
   }
 
   function setElementVisible(el, visible, displayStyle = "inline-flex") {
@@ -563,6 +616,8 @@
         showToast("¡Saludo enviado a la tele! 📺✨", 1000);
       } else if (data.type === "haptic") {
         vibrate(data.pattern);
+      } else if (data.type === "sfx") {
+        playSfx(data.name);
       } else if (data.type === "fullscreen_toggled") {
         showToast("⛶ Pantalla cambiada 📺", 1000);
       } else if (data.type === "error") {

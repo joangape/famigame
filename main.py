@@ -109,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     manager.haptic_listener = state.send_haptic
     manager.roster_lock_listener = state.set_roster_locked
     state.set_pause_listener(manager.toggle_pause)
+    manager.sound_listener = state.send_sound
 
     def _on_player_event(event_type: str, player: Player) -> None:
         sound_engine.play(event_type)

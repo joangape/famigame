@@ -58,6 +58,13 @@ class BaseMinigame(abc.ABC):
         """
         return []
 
+    def drain_sounds(self) -> list[tuple[str, str]]:
+        """
+        Entrega y vacía los sonidos de mando pendientes como pares (player_id, nombre).
+        Los minijuegos sin sonidos en el móvil no necesitan sobrescribirlo.
+        """
+        return []
+
     @abc.abstractmethod
     def update(self, dt: float) -> None:
         """

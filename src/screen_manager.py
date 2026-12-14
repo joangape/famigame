@@ -124,6 +124,7 @@ class HostScreenManager:
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
         self.active_game: object | None = None
         self.haptic_listener: Callable[[str, list[int]], None] | None = None
+        self.sound_listener: Callable[[str, str], None] | None = None
         self._last_update_time: float = time.time()
 
     def _font(self, size: int, bold: bool = True) -> pygame.font.Font:
@@ -311,6 +312,10 @@ class HostScreenManager:
                     for player_id, pattern in self.active_game.drain_haptics():
                         if self.haptic_listener is not None:
                             self.haptic_listener(player_id, pattern)
+                if hasattr(self.active_game, "drain_sounds"):
+                    for player_id, name in self.active_game.drain_sounds():
+                        if self.sound_listener is not None:
+                            self.sound_listener(player_id, name)
                 if hasattr(self.active_game, "is_finished") and self.active_game.is_finished():
                     self._complete_round()
 

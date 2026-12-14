@@ -28,6 +28,8 @@ Definir la arquitectura de plugins/módulos para minijuegos y crear el primer mi
 4. **Minijuego "Bomb Dodge" (Esquiva la Bomba) (`src/minigames/bomb_dodge.py`)**:
    - [x] Arena neobrutalista delimitada y responsive adaptada con `get_scale_factor` (720p y 1080p).
    - [x] Control continuo de movimiento con D-pad y mecánica de impulso (*dash*) con botón [A] (cooldown de 1.5s y medidor visual en HUD).
+   - [x] Vibración y sonido en el móvil del jugador que pierde una vida.
+   - [x] Colisión entre jugadores vivos: no se superponen ni se empujan; suena un aviso en los dos móviles.
    - [x] 3 vidas/corazones por jugador con tiempo de ronda de 45 segundos y frecuencia creciente de bombas.
    - [x] Sistema de advertencia (*telegraphing*) con sombras circulares crecientes en el suelo antes del impacto.
    - [x] Detonaciones con área de daño, ventana de invulnerabilidad de 1.5s con parpadeo del avatar, sacudida de pantalla (*screen shake*) y efectos sonoros (`hit`, `explosion`, `jump`) vía `SoundEngine`.
