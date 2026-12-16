@@ -137,6 +137,14 @@ class SinkingFloorMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Capas ya dibujadas (ver render). Se pueden apagar para compararlas píxel a píxel
+        # con el dibujado completo (tests/test_sinking_floor_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._void_layer: tuple[tuple[int, int], pygame.Surface] | None = None
+        # Suelo con todas las baldosas intactas, al que se le recortan las ya caídas.
+        self._floor_layer: pygame.Surface | None = None
+        self._floor_key: tuple | None = None
+        self._carved: set[tuple[int, int]] = set()
         super().__init__(
             info=info,
             players=players or [],
@@ -357,12 +365,12 @@ class SinkingFloorMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            frame = pygame.Rect(pt(*ARENA.topleft), (int(ARENA.width * s), int(ARENA.height * s)))
-            _draw_shadow_card(screen, frame.inflate(int(12 * s), int(12 * s)), fill=VOID_COLOR,
-                              radius=int(10 * s), shadow_offset=int(8 * s),
-                              border_width=max(3, int(5 * s)))
-            self._render_tiles(screen, s, pt)
+            if not self.scene_cache_enabled:
+                self._draw_void(screen, w, h, s, pt)
+            if self.scene_cache_enabled:
+                self._render_tiles_cached(screen, w, h, s, pt)
+            else:
+                self._render_tiles(screen, s, pt)
             # Primero los que caen, luego en el suelo y por último los que saltan.
             for walker in sorted(self.walkers.values(),
                                  key=lambda wk: (wk.alive, wk.alive and self.airborne(wk), wk.y)):
@@ -370,36 +378,114 @@ class SinkingFloorMinigame(BaseMinigame):
             self._render_hud(screen, s, now)
             self._render_sidebar(screen, s, pt)
 
+    @staticmethod
+    def _draw_void(screen: pygame.Surface, w: int, h: int, s: float, pt) -> None:
+        """Fondo y marco del tablero: lo que hay debajo de las baldosas."""
+        _draw_neobrutalist_background(screen, w, h)
+        frame = pygame.Rect(pt(*ARENA.topleft), (int(ARENA.width * s), int(ARENA.height * s)))
+        _draw_shadow_card(screen, frame.inflate(int(12 * s), int(12 * s)), fill=VOID_COLOR,
+                          radius=int(10 * s), shadow_offset=int(8 * s),
+                          border_width=max(3, int(5 * s)))
+
+    def _void(self, w: int, h: int, s: float, pt) -> pygame.Surface:
+        """
+        El fondo de puntos (727 círculos) y el marco no cambian nunca durante la partida: se
+        dibujan una vez por tamaño de pantalla. Dibujarlos cada fotograma cuesta ~20 ms en la
+        Raspberry Pi 3B+ y copiarlos ya hechos, ~7 ms.
+        """
+        if self._void_layer is None or self._void_layer[0] != (w, h):
+            layer = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                layer = layer.convert()
+            self._draw_void(layer, w, h, s, pt)
+            self._void_layer = ((w, h), layer)
+        return self._void_layer[1]
+
+    @staticmethod
+    def _cell_rect(c: int, r: int, s: float, pt) -> pygame.Rect:
+        x, y = ARENA.left + c * TILE, ARENA.top + r * TILE
+        left, top = pt(x, y)
+        right, bottom = pt(x + TILE, y + TILE)
+        return pygame.Rect(left, top, right - left, bottom - top)
+
+    def _drop_progress(self, tile: Tile) -> float:
+        return (self.elapsed - tile.fallen_at) / TILE_DROP_ANIMATION
+
     def _render_tiles(self, screen, s, pt) -> None:
         for (c, r), tile in self.tiles.items():
-            x, y = ARENA.left + c * TILE, ARENA.top + r * TILE
-            left, top = pt(x, y)
-            right, bottom = pt(x + TILE, y + TILE)
-            box = pygame.Rect(left, top, right - left, bottom - top).inflate(
-                -max(2, int(4 * s)), -max(2, int(4 * s)))
-            color = TILE_COLOR if (c + r) % 2 == 0 else TILE_ALT_COLOR
-            radius = max(2, int(8 * s))
+            self._render_tile(screen, c, r, tile, s, pt)
 
-            if tile.state is TileState.FALLEN:
-                drop = (self.elapsed - tile.fallen_at) / TILE_DROP_ANIMATION
-                if drop < 1.0:  # la baldosa se encoge mientras cae
-                    small = box.inflate(-int(box.width * drop), -int(box.height * drop))
-                    shade = tuple(int(a + (b - a) * drop) for a, b in zip(TILE_DANGER_COLOR, VOID_COLOR))
-                    pygame.draw.rect(screen, shade, small, border_radius=radius)
-                continue
+    def _render_tile(self, screen, c: int, r: int, tile: Tile, s, pt) -> None:
+        box = self._cell_rect(c, r, s, pt).inflate(-max(2, int(4 * s)), -max(2, int(4 * s)))
+        color = TILE_COLOR if (c + r) % 2 == 0 else TILE_ALT_COLOR
+        radius = max(2, int(8 * s))
 
-            damage = 0.0
-            if tile.state is TileState.CRACKED:
-                damage = min(1.0, max(0.0, 1.0 - tile.time_left / CRACK_TIME))
-                color = tuple(int(a + (b - a) * damage) for a, b in zip(color, TILE_DANGER_COLOR))
-                if damage > 0.6:  # tiembla justo antes de caer
-                    box = box.move(int(math.sin(self.elapsed * 70 + c + r) * 2 * s), 0)
-            pygame.draw.rect(screen, TILE_EDGE_COLOR, box, border_radius=radius)
-            face = box.copy()
-            face.height -= max(2, int(6 * s))
-            pygame.draw.rect(screen, color, face, border_radius=radius)
-            if tile.state is TileState.CRACKED:
-                self._render_cracks(screen, face, damage, s)
+        if tile.state is TileState.FALLEN:
+            drop = self._drop_progress(tile)
+            if drop < 1.0:  # la baldosa se encoge mientras cae
+                small = box.inflate(-int(box.width * drop), -int(box.height * drop))
+                shade = tuple(int(a + (b - a) * drop) for a, b in zip(TILE_DANGER_COLOR, VOID_COLOR))
+                pygame.draw.rect(screen, shade, small, border_radius=radius)
+            return
+
+        damage = 0.0
+        if tile.state is TileState.CRACKED:
+            damage = min(1.0, max(0.0, 1.0 - tile.time_left / CRACK_TIME))
+            color = tuple(int(a + (b - a) * damage) for a, b in zip(color, TILE_DANGER_COLOR))
+            if damage > 0.6:  # tiembla justo antes de caer
+                box = box.move(int(math.sin(self.elapsed * 70 + c + r) * 2 * s), 0)
+        pygame.draw.rect(screen, TILE_EDGE_COLOR, box, border_radius=radius)
+        face = box.copy()
+        face.height -= max(2, int(6 * s))
+        pygame.draw.rect(screen, color, face, border_radius=radius)
+        if tile.state is TileState.CRACKED:
+            self._render_cracks(screen, face, damage, s)
+
+    def _build_floor(self, w: int, h: int, s: float, pt) -> None:
+        """Fondo, marco y las 144 baldosas intactas en una sola superficie."""
+        floor = self._void(w, h, s, pt).copy()
+        for (c, r), tile in self.tiles.items():
+            self._render_tile(floor, c, r, Tile(), s, pt)
+        self._floor_layer = floor
+        self._floor_key = (w, h, id(self.tiles))
+        self._carved = set()
+
+    def _render_tiles_cached(self, screen, w: int, h: int, s: float, pt) -> None:
+        """
+        Casi todas las baldosas están intactas y no cambian: se dibujan una vez. Cada
+        fotograma se copia ese suelo y solo se dibujan las que se agrietan o se caen. Las que
+        ya cayeron del todo se recortan del suelo una vez (dejando ver el fondo del marco).
+        Dibujar las 288 formas redondeadas cada fotograma cuesta ~25 ms en la Raspberry Pi 3B+.
+        """
+        if self._floor_key != (w, h, id(self.tiles)):
+            self._build_floor(w, h, s, pt)
+        for _ in range(2):  # la segunda pasada solo ocurre tras reconstruir el suelo
+            dynamic: list[tuple[int, int, Tile]] = []
+            stale = False
+            for (c, r), tile in self.tiles.items():
+                if tile.state is TileState.INTACT:
+                    stale = stale or (c, r) in self._carved
+                    continue
+                if tile.state is TileState.FALLEN and self._drop_progress(tile) >= 1.0:
+                    if (c, r) not in self._carved:
+                        cell = self._cell_rect(c, r, s, pt)
+                        self._floor_layer.blit(self._void(w, h, s, pt), cell, cell)
+                        self._carved.add((c, r))
+                    continue
+                dynamic.append((c, r, tile))
+            if not stale:
+                break
+            self._build_floor(w, h, s, pt)  # una baldosa recortada volvió a estar intacta
+        screen.blit(self._floor_layer, (0, 0))
+        for c, r, tile in dynamic:
+            # El suelo copiado trae la baldosa intacta: se borra donde la dibujada ya no coincide
+            # con ella (baldosas que caen y baldosas que tiemblan, que se desplazan).
+            if tile.state is TileState.FALLEN or (
+                    tile.state is TileState.CRACKED
+                    and 1.0 - tile.time_left / CRACK_TIME > 0.6):
+                cell = self._cell_rect(c, r, s, pt)
+                screen.blit(self._void(w, h, s, pt), cell, cell)
+            self._render_tile(screen, c, r, tile, s, pt)
 
     @staticmethod
     def _render_cracks(screen, face: pygame.Rect, damage: float, s: float) -> None:
