@@ -17,13 +17,26 @@ En la Raspberry Pi 3B+ (KMS/DRM, `SDL_RENDER_DRIVER=opengles2`) el juego va a po
 
 Reparto por fotograma a 720p (~50 ms): `display.flip` ~13 ms, `draw.rect` ~11 ms (26 llamadas), `blit` ~10 ms, renderizado de texto ~5 ms. **No se ha medido ningún minijuego**: el sumo, que es el único que se ha jugado en la Pi, se sintió lento.
 
+## Procedimiento y herramientas
+- Skill para agentes: [.agents/skills/fps-optimization/SKILL.md](../../.agents/skills/fps-optimization/SKILL.md). Un objetivo por vez: una pantalla genérica o un minijuego.
+- Banco de pruebas: `tools/perf/bench.py` (mide update, render y flip con jugadores simulados, perfila y compara capturas al píxel) y `tools/perf/run_on_pi.sh` (lo mismo en la Pi).
+- Coste medido de cada operación de pygame en la Pi: [references/hotspots.md](../../.agents/skills/fps-optimization/references/hotspots.md).
+
+## Resultados por objetivo (Pi 3B+, 1280×720, 4 jugadores, `bench.py` por defecto)
+| Objetivo | Fecha | FPS antes → después | total p95 ms antes → después | Cambios | Pendiente de decidir |
+|---|---|---|---|---|---|
+| lobby | 2026-12-16 | 22,1 (300 fotogramas) | 46,3 | Fondo en caché (antes de esta tabla) | — |
+| game:sumo | 2026-12-16 | 21,7 (300 fotogramas) | 49,7 | — | — |
+
 ## Qué se sabe de la causa
 - Casi todo el tiempo está dentro de funciones de pygame escritas en C. El código Python en sí pesa poco, así que reescribir partes en Rust o C no resolvería el problema.
 - El límite parece ser cuántos píxeles toca la CPU en cada fotograma y el ancho de banda de memoria de la Pi 3, más la subida de cada fotograma a la GPU.
+- Medido con `bench.py` (2026-12-16): en cada fotograma el lobby gasta ~32 ms en dibujar y ~12,4 ms en `flip`, que es fijo. Una pasada opaca a pantalla completa cuesta ~4 ms y una con transparencia 16-26 ms.
 - Las cifras de «60 FPS estables» de `harness/adr/0002-host-screen-manager-and-transitions.md` no se cumplen con este modo de vídeo.
 
 ## Ideas (por medir antes de elegir)
-- [ ] Medir los FPS en cada minijuego con jugadores reales o simulados, y perfilar el más lento.
+- [x] Herramienta para medir cada pantalla y minijuego con jugadores simulados (`tools/perf/bench.py`).
+- [ ] Medir todos los objetivos en la Pi (`run_on_pi.sh <host> run all --fullscreen`) y perfilar el más lento.
 - [ ] Guardar en caché lo estático: tarjetas, paneles y texto que no cambia (el fondo de puntos ya está en caché).
 - [ ] Repintar solo las zonas que cambian (*dirty rects*) en el lobby y en los menús.
 - [ ] Dibujar a una resolución interna menor (960×540) y escalar con la GPU.

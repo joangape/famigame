@@ -35,3 +35,6 @@ wheels/
 
 # Logs
 *.log
+
+# Resultados del banco de pruebas de rendimiento
+tools/perf/out/

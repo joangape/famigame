@@ -1,0 +1,158 @@
+# pygame-ce hotspots on the Raspberry Pi 3B+
+
+What is slow when Famigame draws on the Pi, how to spot it, and how to fix it without
+changing the image. Costs were **measured on the Pi** (2026-12-16, pygame-ce 2.5.8,
+Python 3.13, 1280×720 32-bit display surface, game stopped, no profiler). Re-measure if
+the hardware or the display path changes, and add new findings here.
+
+## The rule of thumb: count pixels, not calls
+
+Drawing costs are roughly proportional to the **area touched**:
+
+| Operation on the Pi | ms |
+|---|---|
+| `screen.fill(color)`, full screen | 3.7 |
+| `blit` full screen, opaque surface after `convert()` | 4.4 |
+| `blit` full screen, surface **not** converted (24-bit) | 7.0 |
+| `blit` full screen, `SRCALPHA` (per-pixel alpha) | 16.2 |
+| `blit` full screen, opaque surface with `set_alpha(120)` | 26.4 |
+| `pygame.Surface((1280, 720), SRCALPHA)` (create only) | 3.6 |
+| `transform.smoothscale` 1280×720 → 640×360 | 40.3 |
+| `display.flip()` (upload to GPU, fixed) | ~12.4 |
+
+A frame has ~12.4 ms of `flip`, so at 30 FPS only **~21 ms** remain for update and
+render: about **five opaque full-screen passes**, or **one** full-screen alpha pass and
+little else. Before anything else, count how many full-screen (or near full-screen)
+passes the target makes per frame.
+
+Small operations (each call):
+
+| Operation | ms |
+|---|---|
+| `draw.circle` r=4 / r=30 | 0.011 / 0.025 |
+| `draw.aacircle` r=30 | 0.234 |
+| `draw.rect` 300×120 filled / with `border_radius=18` / outline 4 px rounded | 0.154 / 0.263 / 0.143 |
+| `blit` of a pre-rendered 300×120 card | 0.132 |
+| `blit` sprite 64×64 `SRCALPHA` / colorkey | 0.081 / 0.065 |
+| `font.render` of 20 characters, antialiased | 0.204 |
+| `blit` of already rendered text | 0.139 |
+| `transform.rotate` 64×64 | 0.204 |
+| `draw.line` 200 px, width 3 / `draw.polygon` 6 vertices | 0.038 / 0.062 |
+
+Hundreds of small calls add up (700 dots = ~8 ms), but one full-screen alpha overlay
+costs more than all the cards of a screen. Fix the big areas first.
+
+## Catalogue
+
+Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
+
+### H1. Static background redrawn every frame
+- Symptom: `fill` plus a pattern (dots, stripes, grid, arena floor) drawn in `render()`
+  every frame. Many `draw.circle`/`draw.line` calls with identical arguments each frame.
+- Fix: render it once into a surface (`convert()`), keyed by `(w, h, scale)`. Blit it
+  instead of `fill` + pattern: replaces the fill, it does not add a pass.
+- Example: `LobbyRenderer._draw_background` in `src/host_ui.py`.
+- Watch out: `convert()` needs a display (`pygame.display.get_surface()`), tests run
+  without one. The blit already covers the screen: remove the `fill` it replaces.
+
+### H2. Static layers rebuilt every frame (arena, board, panels, HUD frames)
+- Symptom: the same rounded cards, shadows, borders, labels and decorations drawn each
+  frame; only a few values (score, timer, bar) change.
+- Fix: merge everything static into **one** pre-rendered layer (background + arena + card
+  frames + fixed labels) and draw only the dynamic parts on top. Re-render the layer when
+  its key changes (size, players and their order, round state).
+- Watch out: anything that animates (pulsing, blinking, highlighted card) must stay out of
+  the layer, or the layer must be keyed by the animation frame.
+
+### H3. Full-screen translucent overlays
+- Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
+  (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.
+- Fix, in order of preference: (a) while the overlay is static (pause menu), compose
+  "scene + overlay" **once** when it appears and blit that opaque result each frame;
+  (b) restrict the overlay to the area that needs it; (c) for short flashes, accept the
+  cost only during the flash.
+- Watch out: (a) freezes the scene under the overlay. Fine for pause (the game is frozen
+  anyway), wrong for live effects. Check pixels with `compare`.
+
+### H4. Surfaces created every frame
+- Symptom: `pygame.Surface(...)` inside `render()` or helpers called per frame,
+  especially large or `SRCALPHA` ones (3.6 ms for a full-screen one, before drawing).
+- Fix: allocate once (per size) and reuse: `surf.fill((0, 0, 0, 0))` to clear, or better,
+  cache the finished result if it doesn't change.
+
+### H5. Unconverted surfaces
+- Symptom: surfaces created with a different depth, loaded images, or generated surfaces
+  (QR code, symbols) blitted without `convert()`/`convert_alpha()`: every blit converts the
+  pixel format (7.0 ms vs 4.4 ms full screen).
+- Fix: `convert()` (opaque) or `convert_alpha()` (with transparency) once after creation,
+  when a display exists.
+
+### H6. Per-pixel alpha where it isn't needed
+- Symptom: `SRCALPHA` sprites for opaque shapes, or alpha surfaces for things drawn on an
+  opaque background.
+- Fix: draw directly on the target surface, or use an opaque surface with a colorkey
+  (slightly faster than per-pixel alpha). Keep `SRCALPHA` for soft edges and real
+  translucency.
+- Watch out: colorkey edges are hard, antialiased edges change. Check pixels.
+
+### H7. Scaling and rotating every frame
+- Symptom: `transform.scale`/`smoothscale`/`rotate`/`rotozoom` on each frame (40 ms for
+  a full-screen `smoothscale`).
+- Fix: cache the results by size or by angle (bucket the angle to whole degrees or steps
+  if that is visually identical; otherwise cache the exact angles that occur).
+- Watch out: a bucketed angle changes pixels. Keep it only if `compare` is identical or
+  the user approves.
+
+### H8. Many small primitives with the same look
+- Symptom: hundreds of `draw.circle`/`draw.polygon`/`draw.line` per frame for particles,
+  dots, tiles, player symbols, decorations.
+- Fix: pre-render one sprite per (shape, color, size) and blit it. Static groups go into
+  a layer (H2).
+- Watch out: a sprite blit (0.065–0.081 ms) is not cheaper than a tiny circle (0.011 ms).
+  It only pays for complex shapes (several primitives, `aacircle`, outlines) or when the
+  group becomes part of a static layer.
+
+### H9. Grids redrawn cell by cell
+- Symptom: grid games (snakes, paint floor, sinking floor, firefighters, memory race)
+  drawing every cell every frame even though few cells change.
+- Fix: keep a persistent board surface. Redraw only the cells that changed since the last
+  frame (track a set of dirty cells in `update()`), then blit the board once.
+- Watch out: reset the board on `init()`/restart. Effects that cross cells (glow, smoke)
+  belong in a dynamic layer on top.
+
+### H10. Text rendered every frame
+- Symptom: `font.render` for labels that rarely change (names, titles, instructions,
+  scores between changes).
+- Fix: cache rendered text by `(text, size, bold, color)`, bounded (clear it on state
+  changes or limit its size). Static labels go into the layer (H2).
+- Watch out: saves only ~0.2 ms per text on the Pi (rendering costs about the same as
+  blitting the result). Worth it with many texts, or with long texts and big fonts.
+
+### H11. Work hidden under other work
+- Symptom: something drawn and then completely covered (background under a full-screen
+  arena, a panel under a full-screen overlay), or drawing outside the screen.
+- Fix: skip the covered drawing. Clip with `screen.set_clip` or skip off-screen entities.
+
+### H12. Update-side costs
+- Matter only when `update` p95 is significant on the Pi (rarely: sumo is 2.2 ms vs
+  31 ms of render).
+- Symptoms: O(n²) pair checks with many entities, per-frame list/dict/object
+  allocations, repeated `math.hypot`/`sqrt` where squared distances suffice, recomputing
+  constants, scanning whole grids to find a few items.
+- Fixes: spatial hashing or early-out bounds, compare squared distances, precompute at
+  `init()`, keep indexes of active items.
+- Watch out: never change the order or the number of random draws, the physics step, or
+  any rounding that affects outcomes. Tests and snapshots will catch most of this.
+
+## What does not help (measured or reasoned)
+
+- **Rewriting drawing code in Rust or C.** pygame's drawing functions are already C; the
+  cost is in memory traffic. Only heavy *Python* logic in `update` could gain from native
+  code, and that needs the user's approval (rule 6).
+- **`pygame.SCALED` at 1280×720.** It measured slightly worse (16.9 vs 18.0 FPS in the
+  lobby). A lower internal resolution with `SCALED` (960×540: 23.1 FPS) is a **global
+  decision** for the user.
+- **Caching text alone.** See H10.
+- **`display.update(rects)` (dirty rectangles).** Not measured with KMS/DRM and
+  `opengles2`. SDL may upload the whole surface anyway. Measure before relying on it, and
+  treat it as a global change (it touches the main loop in `main.py`).
