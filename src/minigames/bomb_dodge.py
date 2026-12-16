@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 import math
 import random
 import threading
@@ -42,6 +43,10 @@ BUMP_SOUND_COOLDOWN: float = 0.3
 BASE_CONTACT_SLOP: float = 6.0
 
 _SQRT_HALF = math.sqrt(0.5)
+# Escala mínima con la que se usan sprites en el HUD y los jugadores (ver render).
+_MIN_SPRITE_SCALE: float = 0.5
+# Color transparente del sprite de la arena: no aparece en ninguna parte de su dibujo.
+_ARENA_KEY: tuple[int, int, int] = (255, 0, 255)
 
 _HEART_RELATIVE_POINTS: list[tuple[float, float]] = []
 for _i in range(28):
@@ -131,6 +136,13 @@ class Bomb:
     explosion_duration: float = 0.4
 
 
+def _gauge_state(st: BombDodgePlayerState | None) -> str:
+    """Qué muestra el medidor de dash de la tarjeta: «out», «ready» o «cooldown»."""
+    if st is None or st.lives <= 0:
+        return "out"
+    return "ready" if st.dash_cooldown_remaining <= 0.0 else "cooldown"
+
+
 class BombDodgeMinigame(BaseMinigame):
     """
     Minijuego Esquiva la Bomba (Bomb Dodge).
@@ -160,6 +172,18 @@ class BombDodgeMinigame(BaseMinigame):
         self._contacts: set[frozenset[str]] = set()
         self._bump_ready_at: dict[frozenset[str], float] = {}
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
+        # Capas ya dibujadas del fondo y la arena (ver render). Se pueden apagar para compararlas
+        # píxel a píxel con el dibujado completo (tests/test_bomb_dodge_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._backdrop: pygame.Surface | None = None
+        self._backdrop_key: tuple | None = None
+        self._scene_layer: pygame.Surface | None = None
+        self._arena_sprite: pygame.Surface | None = None
+        self._arena_corners: pygame.Surface | None = None
+        self._arena_parts: list[pygame.Rect] | None = None
+        self._arena_corner_boxes: list[pygame.Rect] = []
+        # Temporizador y tarjetas del marcador ya dibujados, por estado (ver _timer_pill, _hud_card).
+        self._hud_sprites: dict[tuple, Any] = {}
 
         super().__init__(
             info=info,
@@ -597,36 +621,21 @@ class BombDodgeMinigame(BaseMinigame):
 
         return scores
 
-    def render(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
-        """Renderizado completo neobrutalista con sombras de telegrafiado, HUD, animaciones y screen shake."""
-        if screen is None:
-            return
-
-        w, h = screen.get_size()
-        scale = get_scale_factor(w, h)
-
-        # 1. Fondo neobrutalista con trama de puntos
-        screen.fill(BG_CREAM)
+    def _draw_backdrop(self, surface: pygame.Surface, w: int, h: int, scale: float) -> None:
+        """Fondo crema con la trama de puntos (727 círculos a 1280x720)."""
+        surface.fill(BG_CREAM)
         step = int(36 * scale)
         dot_r = max(2, int(4 * scale))
         half_step = step // 2
         for y in range(half_step, h, step):
             offset = half_step if ((y // step) % 2 == 1) else 0
             for x in range(half_step + offset, w, step):
-                pygame.draw.circle(screen, DOT_CREAM, (x, y), dot_r)
+                pygame.draw.circle(surface, DOT_CREAM, (x, y), dot_r)
 
-        # 2. Desplazamiento por screen shake
-        ox, oy = 0, 0
-        if self.shake_trauma > 0.0:
-            shake = self.shake_trauma * self.shake_trauma
-            max_offset = 12.0 * scale
-            ox = int(max_offset * shake * math.sin(self._shake_t * 1.7))
-            oy = int(max_offset * shake * math.sin(self._shake_t * 2.3))
-
-        # 3. Arena de combate (tarjeta neobrutalista con sombra sólida)
-        arena_rect = self.arena_rect.move(ox, oy)
+    def _draw_arena(self, surface: pygame.Surface, arena_rect: pygame.Rect, scale: float) -> None:
+        """Tarjeta de la arena con sombra sólida, cuadrícula interior y borde de advertencia."""
         _draw_shadow_card(
-            screen,
+            surface,
             arena_rect,
             fill=CARD_WHITE,
             radius=int(22 * scale),
@@ -634,21 +643,142 @@ class BombDodgeMinigame(BaseMinigame):
             border_width=int(5 * scale),
         )
 
-        # Cuadrícula interior y borde de advertencia de la arena
         hazard_inset = int(14 * scale)
         hazard_rect = arena_rect.inflate(-hazard_inset * 2, -hazard_inset * 2)
         grid_step = int(44 * scale)
         for gy in range(hazard_rect.top + grid_step // 2, hazard_rect.bottom, grid_step):
             for gx in range(hazard_rect.left + grid_step // 2, hazard_rect.right, grid_step):
-                pygame.draw.circle(screen, (244, 238, 226), (gx, gy), max(1, int(2 * scale)))
+                pygame.draw.circle(surface, (244, 238, 226), (gx, gy), max(1, int(2 * scale)))
 
         pygame.draw.rect(
-            screen,
+            surface,
             DOT_CREAM,
             hazard_rect,
             width=max(2, int(3 * scale)),
             border_radius=int(14 * scale),
         )
+
+    def _blit_scene(
+        self, screen: pygame.Surface, w: int, h: int, scale: float, ox: int, oy: int
+    ) -> None:
+        """
+        El fondo (727 círculos), la arena y su cuadrícula (~200 círculos) no cambian durante la
+        partida: se dibujan una vez. Sin shake se copia el fondo con la arena ya puesta (una sola
+        pasada); con shake la arena se desplaza y se copian el fondo que deja libre y el sprite de
+        la arena (ver más abajo).
+        """
+        key = (w, h, scale, tuple(self.arena_rect))
+        if self._backdrop is None or self._backdrop_key != key:
+            on_display = pygame.display.get_surface() is not None
+            backdrop = pygame.Surface((w, h))
+            if on_display:
+                backdrop = backdrop.convert()
+            self._draw_backdrop(backdrop, w, h, scale)
+
+            scene = backdrop.copy()
+            self._draw_arena(scene, self.arena_rect, scale)
+
+            shadow = int(8 * scale)
+            arena = pygame.Surface((self.arena_rect.w + shadow, self.arena_rect.h + shadow))
+            if on_display:
+                arena = arena.convert()
+            arena.fill(_ARENA_KEY)
+            self._draw_arena(arena, pygame.Rect(0, 0, self.arena_rect.w, self.arena_rect.h), scale)
+            # Solo las cuatro esquinas redondeadas (y la sombra) dejan ver el fondo: se copian con
+            # el color transparente (más lento) y el resto, que es opaco, se copia a pelo.
+            corner = int(22 * scale) + shadow + 1
+            corners = arena.copy()
+            corners.set_colorkey(_ARENA_KEY)
+            self._arena_sprite = arena
+            self._arena_corners = corners
+            self._arena_parts = self._opaque_parts(arena, corner)
+
+            self._backdrop, self._scene_layer = backdrop, scene
+            self._backdrop_key = key
+        if ox == 0 and oy == 0:
+            screen.blit(self._scene_layer, (0, 0))
+            return
+        x, y = self.arena_rect.x + ox, self.arena_rect.y + oy
+        arena_w, arena_h = self._arena_sprite.get_size()
+        if self._arena_parts is None:
+            screen.blit(self._backdrop, (0, 0))
+            screen.blit(self._arena_corners, (x, y))
+            return
+        # Con shake solo se copia el fondo que la arena no tapa (las bandas de alrededor y las
+        # esquinas) y la arena entera: en total, una pasada de pantalla como sin shake.
+        outside = (
+            (0, 0, w, y),
+            (0, y, x, arena_h),
+            (x + arena_w, y, w - x - arena_w, arena_h),
+            (0, y + arena_h, w, h - y - arena_h),
+        )
+        for rx, ry, rw, rh in outside + tuple(
+            (x + r.x, y + r.y, r.w, r.h) for r in self._arena_corner_boxes
+        ):
+            if rw > 0 and rh > 0:
+                area = pygame.Rect(rx, ry, rw, rh).clip(screen.get_rect())
+                if area.w > 0 and area.h > 0:
+                    screen.blit(self._backdrop, area.topleft, area)
+        for part in self._arena_parts:
+            screen.blit(self._arena_sprite, (x + part.x, y + part.y), part)
+        for box in self._arena_corner_boxes:
+            screen.blit(self._arena_corners, (x + box.x, y + box.y), box)
+
+    def _opaque_parts(self, arena: pygame.Surface, c: int) -> list[pygame.Rect] | None:
+        """
+        Divide el sprite de la arena en rectángulos opacos (el centro y las bandas entre las
+        esquinas) y cuatro cajas de esquina de c x c (en `_arena_corner_boxes`). Devuelve None si no
+        se puede garantizar que las partes opacas no contengan el color transparente (arena muy
+        pequeña): se usa entonces el sprite entero con color transparente.
+        """
+        w, h = arena.get_size()
+        self._arena_corner_boxes = []
+        if w < 2 * c + 1 or h < 2 * c + 1:
+            return None
+        parts = [
+            pygame.Rect(0, c, w, h - 2 * c),
+            pygame.Rect(c, 0, w - 2 * c, c),
+            pygame.Rect(c, h - c, w - 2 * c, c),
+        ]
+        keyed = pygame.mask.from_threshold(arena, _ARENA_KEY, (1, 1, 1, 255))
+        for part in parts:
+            if keyed.overlap_area(pygame.Mask(part.size, fill=True), part.topleft):
+                return None
+        self._arena_corner_boxes = [
+            pygame.Rect(0, 0, c, c),
+            pygame.Rect(w - c, 0, c, c),
+            pygame.Rect(0, h - c, c, c),
+            pygame.Rect(w - c, h - c, c, c),
+        ]
+        return parts
+
+    def render(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
+        """Renderizado completo neobrutalista con sombras de telegrafiado, HUD, animaciones y screen shake."""
+        if screen is None:
+            return
+
+        w, h = screen.get_size()
+        scale = get_scale_factor(w, h)
+        # Los sprites se recortan a su caja: en pantallas diminutas el texto, que tiene un tamaño
+        # mínimo, se sale de las tarjetas y no se recortaría igual. Ahí se dibuja todo a mano.
+        sprites = self.scene_cache_enabled and scale >= _MIN_SPRITE_SCALE
+
+        # 1. Desplazamiento por screen shake
+        ox, oy = 0, 0
+        if self.shake_trauma > 0.0:
+            shake = self.shake_trauma * self.shake_trauma
+            max_offset = 12.0 * scale
+            ox = int(max_offset * shake * math.sin(self._shake_t * 1.7))
+            oy = int(max_offset * shake * math.sin(self._shake_t * 2.3))
+
+        # 2. Fondo neobrutalista con trama de puntos y 3. arena de combate (con el shake la arena
+        # se mueve y el fondo no)
+        arena_rect = self.arena_rect.move(ox, oy)
+        if self.scene_cache_enabled:
+            self._blit_scene(screen, w, h, scale, ox, oy)
+        else:
+            self._draw_backdrop(screen, w, h, scale)
+            self._draw_arena(screen, arena_rect, scale)
 
         # 4. Sombras de telegrafiado en el suelo para bombas en caída
         for bomb in self.bombs:
@@ -699,42 +829,11 @@ class BombDodgeMinigame(BaseMinigame):
 
             if st.lives <= 0:
                 # Jugador eliminado: avatar grisáceo con cruz roja y etiqueta
-                draw_cute_avatar(
-                    screen,
-                    (px, py),
-                    int(st.radius),
-                    color_hex="#8D99AE",
-                    shape=p.shape,
-                    is_pinging=False,
-                    t=now,
-                )
-                x_sz = int(st.radius * 0.7)
-                pygame.draw.line(
-                    screen,
-                    ACCENT_CORAL,
-                    (px - x_sz, py - x_sz),
-                    (px + x_sz, py + x_sz),
-                    max(2, int(3 * scale)),
-                )
-                pygame.draw.line(
-                    screen,
-                    ACCENT_CORAL,
-                    (px - x_sz, py + x_sz),
-                    (px + x_sz, py - x_sz),
-                    max(2, int(3 * scale)),
-                )
-                tag_font = self._font(int(11 * scale), bold=True)
-                tag_surf = tag_font.render("ELIMINADO", True, INK_DARK)
-                tag_rect = tag_surf.get_rect(centerx=px, top=py + int(st.radius + 4 * scale))
-                _draw_shadow_card(
-                    screen,
-                    tag_rect.inflate(int(8 * scale), int(4 * scale)),
-                    fill=DOT_CREAM,
-                    radius=4,
-                    shadow_offset=1,
-                    border_width=1,
-                )
-                screen.blit(tag_surf, tag_rect)
+                if sprites:
+                    sprite, sx, sy = self._eliminated_sprite(p, st, scale, now)
+                    screen.blit(sprite, (px + sx, py + sy))
+                else:
+                    self._draw_eliminated(screen, (px, py), p, st, scale, now)
                 continue
 
             # Jugador activo: comprobar parpadeo de invulnerabilidad
@@ -743,52 +842,35 @@ class BombDodgeMinigame(BaseMinigame):
                 blink_phase = (int(math.floor(now * 10.0 + 1e-4)) % 2 == 0)
                 if not blink_phase:
                     # En fase apagada, dibujar silueta tenue para el efecto parpadeo
-                    dim_surf = pygame.Surface(
-                        (int(st.radius * 2 + 4), int(st.radius * 2 + 4)), pygame.SRCALPHA
-                    )
-                    pygame.draw.circle(
-                        dim_surf,
-                        (255, 255, 255, 60),
-                        (int(st.radius + 2), int(st.radius + 2)),
-                        int(st.radius),
-                    )
-                    pygame.draw.circle(
-                        dim_surf,
-                        (INK_DARK[0], INK_DARK[1], INK_DARK[2], 80),
-                        (int(st.radius + 2), int(st.radius + 2)),
-                        int(st.radius),
-                        width=max(1, int(2 * scale)),
+                    dim_surf = (
+                        self._dim_sprite(st, scale) if sprites else self._draw_dim(st, scale)
                     )
                     screen.blit(dim_surf, (px - int(st.radius + 2), py - int(st.radius + 2)))
                     continue
 
             # Rebote sutil al caminar
             bob_y = math.sin(now * 16.0) * (3.0 * scale) if st.input_direction != "none" else 0.0
-            draw_cute_avatar(
-                screen,
-                (px, int(py + bob_y)),
-                int(st.radius),
-                color_hex=p.color,
-                shape=p.shape,
-                is_pinging=False,
-                t=now,
-            )
+            if sprites:
+                sprite, sx, sy = self._avatar_sprite(p, int(st.radius), now)
+                screen.blit(sprite, (px + sx, int(py + bob_y) + sy))
+            else:
+                draw_cute_avatar(
+                    screen,
+                    (px, int(py + bob_y)),
+                    int(st.radius),
+                    color_hex=p.color,
+                    shape=p.shape,
+                    is_pinging=False,
+                    t=now,
+                )
 
             # Placa con nombre del jugador sobre la cabeza
-            name_font = self._font(int(12 * scale), bold=True)
-            name_surf = name_font.render(p.name, True, INK_DARK)
-            name_bg = name_surf.get_rect(
-                centerx=px, bottom=int(py + bob_y - st.radius - 4 * scale)
-            )
-            _draw_shadow_card(
-                screen,
-                name_bg.inflate(int(10 * scale), int(4 * scale)),
-                fill=CARD_WHITE,
-                radius=int(6 * scale),
-                shadow_offset=max(1, int(2 * scale)),
-                border_width=max(1, int(2 * scale)),
-            )
-            screen.blit(name_surf, name_bg)
+            tag_bottom = int(py + bob_y - st.radius - 4 * scale)
+            if sprites:
+                sprite, sx, sy = self._name_tag_sprite(p.name, scale)
+                screen.blit(sprite, (px + sx, tag_bottom + sy))
+            else:
+                self._draw_name_tag(screen, px, tag_bottom, p.name, scale)
 
         # 6. Bombas animadas cayendo del cielo (con chispa en la mecha)
         for bomb in self.bombs:
@@ -894,17 +976,12 @@ class BombDodgeMinigame(BaseMinigame):
         pill_h = int(46 * scale)
         pill_rect = pygame.Rect(w // 2 - pill_w // 2, int(16 * scale), pill_w, pill_h)
         pill_fill = ACCENT_CORAL if remaining <= 10.0 else ACCENT_YELLOW
-        _draw_shadow_card(
-            screen,
-            pill_rect,
-            fill=pill_fill,
-            radius=int(pill_h // 2),
-            shadow_offset=int(4 * scale),
-            border_width=int(3 * scale),
-        )
-        timer_font = self._font(int(22 * scale), bold=True)
-        timer_surf = timer_font.render(timer_str, True, INK_DARK)
-        screen.blit(timer_surf, timer_surf.get_rect(center=pill_rect.center))
+        if sprites:
+            screen.blit(
+                self._timer_pill(scale, pill_w, pill_h, timer_str, pill_fill), pill_rect.topleft
+            )
+        else:
+            self._draw_timer_pill(screen, pill_rect, scale, timer_str, pill_fill)
 
         # Tarjetas de estado de jugadores
         if active_render_players:
@@ -936,112 +1013,369 @@ class BombDodgeMinigame(BaseMinigame):
                 if not c_rect:
                     continue
                 st = self.players_state.get(p.id)
-                is_eliminated = st is None or st.lives <= 0
-                card_fill = (245, 245, 248) if is_eliminated else CARD_WHITE
+                if sprites:
+                    screen.blit(self._hud_card(p, st, scale, c_rect.size, now), c_rect.topleft)
+                    if _gauge_state(st) == "cooldown":
+                        self._draw_gauge(screen, c_rect, st, scale)
+                else:
+                    self._draw_hud_card(screen, c_rect, p, st, scale, now, with_gauge=True)
 
-                _draw_shadow_card(
-                    screen,
-                    c_rect,
-                    fill=card_fill,
-                    radius=int(14 * scale),
-                    shadow_offset=max(2, int(3 * scale)),
-                    border_width=max(2, int(3 * scale)),
+    def _draw_eliminated(
+        self,
+        surface: pygame.Surface,
+        center: tuple[int, int],
+        p: Player,
+        st: BombDodgePlayerState,
+        scale: float,
+        now: float,
+    ) -> None:
+        """Avatar grisáceo con cruz roja y la etiqueta «ELIMINADO», centrado en `center`."""
+        px, py = center
+        draw_cute_avatar(
+            surface,
+            (px, py),
+            int(st.radius),
+            color_hex="#8D99AE",
+            shape=p.shape,
+            is_pinging=False,
+            t=now,
+        )
+        x_sz = int(st.radius * 0.7)
+        pygame.draw.line(
+            surface,
+            ACCENT_CORAL,
+            (px - x_sz, py - x_sz),
+            (px + x_sz, py + x_sz),
+            max(2, int(3 * scale)),
+        )
+        pygame.draw.line(
+            surface,
+            ACCENT_CORAL,
+            (px - x_sz, py + x_sz),
+            (px + x_sz, py - x_sz),
+            max(2, int(3 * scale)),
+        )
+        tag_font = self._font(int(11 * scale), bold=True)
+        tag_surf = tag_font.render("ELIMINADO", True, INK_DARK)
+        tag_rect = tag_surf.get_rect(centerx=px, top=py + int(st.radius + 4 * scale))
+        _draw_shadow_card(
+            surface,
+            tag_rect.inflate(int(8 * scale), int(4 * scale)),
+            fill=DOT_CREAM,
+            radius=4,
+            shadow_offset=1,
+            border_width=1,
+        )
+        surface.blit(tag_surf, tag_rect)
+
+    def _draw_name_tag(
+        self, surface: pygame.Surface, px: int, bottom: int, name: str, scale: float
+    ) -> None:
+        """Placa con el nombre, centrada en `px` y con su borde inferior (texto) en `bottom`."""
+        name_font = self._font(int(12 * scale), bold=True)
+        name_surf = name_font.render(name, True, INK_DARK)
+        name_bg = name_surf.get_rect(centerx=px, bottom=bottom)
+        _draw_shadow_card(
+            surface,
+            name_bg.inflate(int(10 * scale), int(4 * scale)),
+            fill=CARD_WHITE,
+            radius=int(6 * scale),
+            shadow_offset=max(1, int(2 * scale)),
+            border_width=max(1, int(2 * scale)),
+        )
+        surface.blit(name_surf, name_bg)
+
+    def _anchored_sprite(self, half: int, draw) -> tuple[pygame.Surface, int, int]:
+        """
+        Dibuja con `draw(superficie, (half, half))` sobre un lienzo transparente y lo recorta a
+        lo dibujado. Devuelve el sprite y su posición respecto al punto (half, half).
+        """
+        canvas = self._new_sprite((2 * half, 2 * half))
+        draw(canvas, (half, half))
+        box = canvas.get_bounding_rect()
+        sprite = canvas.subsurface(box).copy()
+        return sprite, box.x - half, box.y - half
+
+    def _eliminated_sprite(
+        self, p: Player, st: BombDodgePlayerState, scale: float, now: float
+    ) -> tuple[pygame.Surface, int, int]:
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = ("out", scale, st.radius, p.shape, blinking)
+        cached = self._hud_sprites.get(key)
+        if cached is None:
+            half = 2 * max(10, int(st.radius)) + int(40 * scale)
+            cached = self._anchored_sprite(
+                half, lambda surface, c: self._draw_eliminated(surface, c, p, st, scale, now)
+            )
+            self._store_sprite(key, cached)
+        return cached
+
+    def _avatar_sprite(
+        self, p: Player, radius: int, now: float
+    ) -> tuple[pygame.Surface, int, int]:
+        """
+        El avatar son una decena de primitivas y solo cambia al parpadear (su tamaño es fijo): se
+        dibuja una vez en un sprite. Son ~0,5 ms por jugador en la Raspberry Pi 3B+.
+        """
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = ("avatar", p.color, p.shape, radius, blinking)
+        cached = self._hud_sprites.get(key)
+        if cached is None:
+            cached = self._anchored_sprite(
+                2 * max(10, radius),
+                lambda surface, c: draw_cute_avatar(
+                    surface, c, radius, color_hex=p.color, shape=p.shape, is_pinging=False, t=now
+                ),
+            )
+            self._store_sprite(key, cached)
+        return cached
+
+    def _name_tag_sprite(self, name: str, scale: float) -> tuple[pygame.Surface, int, int]:
+        """La placa del nombre (texto y tarjeta) solo depende del nombre y de la escala."""
+        key = ("tag", scale, name)
+        cached = self._hud_sprites.get(key)
+        if cached is None:
+            # Posición de la placa respecto a (centro, borde inferior) del texto: no depende de ellos.
+            text_rect = self._font(int(12 * scale), bold=True).render(name, True, INK_DARK).get_rect()
+            text_rect.update(-(text_rect.w // 2), -text_rect.h, text_rect.w, text_rect.h)
+            card = text_rect.inflate(int(10 * scale), int(4 * scale))
+            shadow = max(1, int(2 * scale))
+            sprite = self._new_sprite((card.w + shadow, card.h + shadow))
+            self._draw_name_tag(sprite, -card.x, -card.y, name, scale)
+            cached = (sprite, card.x, card.y)
+            self._store_sprite(key, cached)
+        return cached
+
+    def _draw_dim(self, st: BombDodgePlayerState, scale: float) -> pygame.Surface:
+        """Silueta tenue de la fase apagada del parpadeo de invulnerabilidad."""
+        dim_surf = pygame.Surface((int(st.radius * 2 + 4), int(st.radius * 2 + 4)), pygame.SRCALPHA)
+        pygame.draw.circle(
+            dim_surf,
+            (255, 255, 255, 60),
+            (int(st.radius + 2), int(st.radius + 2)),
+            int(st.radius),
+        )
+        pygame.draw.circle(
+            dim_surf,
+            (INK_DARK[0], INK_DARK[1], INK_DARK[2], 80),
+            (int(st.radius + 2), int(st.radius + 2)),
+            int(st.radius),
+            width=max(1, int(2 * scale)),
+        )
+        return dim_surf
+
+    def _dim_sprite(self, st: BombDodgePlayerState, scale: float) -> pygame.Surface:
+        key = ("dim", scale, st.radius)
+        dim_surf = self._hud_sprites.get(key)
+        if dim_surf is None:
+            dim_surf = self._draw_dim(st, scale)
+            if pygame.display.get_surface() is not None:
+                dim_surf = dim_surf.convert_alpha()
+            self._store_sprite(key, dim_surf)
+        return dim_surf
+
+    def _draw_timer_pill(
+        self,
+        surface: pygame.Surface,
+        pill_rect: pygame.Rect,
+        scale: float,
+        timer_str: str,
+        pill_fill: tuple[int, int, int],
+    ) -> None:
+        _draw_shadow_card(
+            surface,
+            pill_rect,
+            fill=pill_fill,
+            radius=int(pill_rect.h // 2),
+            shadow_offset=int(4 * scale),
+            border_width=int(3 * scale),
+        )
+        timer_font = self._font(int(22 * scale), bold=True)
+        timer_surf = timer_font.render(timer_str, True, INK_DARK)
+        surface.blit(timer_surf, timer_surf.get_rect(center=pill_rect.center))
+
+    def _timer_pill(
+        self, scale: float, pill_w: int, pill_h: int, timer_str: str, pill_fill: tuple[int, int, int]
+    ) -> pygame.Surface:
+        """
+        El temporizador solo cambia una vez por segundo (y de color en los últimos diez): se dibuja
+        una vez por valor en un sprite con transparencia.
+        """
+        key = ("pill", scale, pill_w, pill_h, timer_str, pill_fill)
+        sprite = self._hud_sprites.get(key)
+        if sprite is None:
+            shadow = int(4 * scale)
+            sprite = self._new_sprite((pill_w + shadow, pill_h + shadow))
+            self._draw_timer_pill(sprite, pygame.Rect(0, 0, pill_w, pill_h), scale, timer_str, pill_fill)
+            self._store_sprite(key, sprite)
+        return sprite
+
+    def _new_sprite(self, size: tuple[int, int]) -> pygame.Surface:
+        sprite = pygame.Surface(size, pygame.SRCALPHA)
+        if pygame.display.get_surface() is not None:
+            sprite = sprite.convert_alpha()
+        return sprite
+
+    def _store_sprite(self, key: tuple, sprite: pygame.Surface) -> None:
+        if len(self._hud_sprites) >= 200:
+            self._hud_sprites.clear()
+        self._hud_sprites[key] = sprite
+
+    def _hud_card(
+        self,
+        p: Player,
+        st: BombDodgePlayerState | None,
+        scale: float,
+        size: tuple[int, int],
+        now: float,
+    ) -> pygame.Surface:
+        """
+        La tarjeta (marco, avatar, nombre, corazones y el cartel DASH!/OUT) solo cambia con las
+        vidas, el parpadeo del avatar o al gastar el dash: se dibuja una vez por estado en un
+        sprite. Mientras el dash se recarga el medidor cambia en cada fotograma y se dibuja a
+        mano encima. Dibujar las tarjetas cuesta ~6 ms con cuatro jugadores en la Raspberry Pi 3B+.
+        """
+        lives = st.lives if st else 0
+        gauge = _gauge_state(st)
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = ("card", scale, size, p.name, p.color, p.shape, lives, gauge, blinking)
+        sprite = self._hud_sprites.get(key)
+        if sprite is None:
+            shadow = max(2, int(3 * scale))
+            sprite = self._new_sprite((size[0] + shadow, size[1] + shadow))
+            self._draw_hud_card(
+                sprite, pygame.Rect(0, 0, *size), p, st, scale, now, with_gauge=gauge != "cooldown"
+            )
+            self._store_sprite(key, sprite)
+        return sprite
+
+    def _draw_hud_card(
+        self,
+        surface: pygame.Surface,
+        c_rect: pygame.Rect,
+        p: Player,
+        st: BombDodgePlayerState | None,
+        scale: float,
+        now: float,
+        with_gauge: bool,
+    ) -> None:
+        is_eliminated = st is None or st.lives <= 0
+        card_fill = (245, 245, 248) if is_eliminated else CARD_WHITE
+
+        _draw_shadow_card(
+            surface,
+            c_rect,
+            fill=card_fill,
+            radius=int(14 * scale),
+            shadow_offset=max(2, int(3 * scale)),
+            border_width=max(2, int(3 * scale)),
+        )
+
+        # Icono de avatar mini
+        avatar_cx = c_rect.x + int(24 * scale)
+        avatar_cy = c_rect.centery
+        draw_cute_avatar(
+            surface,
+            (avatar_cx, avatar_cy),
+            int(15 * scale),
+            color_hex=p.color if not is_eliminated else "#8D99AE",
+            shape=p.shape,
+            is_pinging=False,
+            t=now,
+        )
+
+        # Nombre
+        p_name = p.name if len(p.name) <= 9 else (p.name[:8] + "…")
+        name_f = self._font(int(14 * scale), bold=True)
+        name_col = (140, 140, 150) if is_eliminated else INK_DARK
+        name_s = name_f.render(p_name, True, name_col)
+        surface.blit(name_s, (c_rect.x + int(46 * scale), c_rect.y + int(8 * scale)))
+
+        # 3 Corazones de vida
+        lives = st.lives if st else 0
+        heart_y = c_rect.y + int(38 * scale)
+        for h_idx in range(INITIAL_LIVES):
+            hx = c_rect.x + int(54 * scale) + h_idx * int(18 * scale)
+            _draw_heart(
+                surface,
+                (hx, heart_y),
+                size=int(14 * scale),
+                filled=(h_idx < lives),
+                border_width=max(1, int(2 * scale)),
+            )
+
+        if with_gauge:
+            self._draw_gauge(surface, c_rect, st, scale)
+
+    def _draw_gauge(
+        self,
+        surface: pygame.Surface,
+        c_rect: pygame.Rect,
+        st: BombDodgePlayerState | None,
+        scale: float,
+    ) -> None:
+        """Indicador / medidor de recarga de Dash."""
+        is_eliminated = st is None or st.lives <= 0
+        gauge_w = int(58 * scale)
+        gauge_h = int(24 * scale)
+        gauge_rect = pygame.Rect(
+            c_rect.right - gauge_w - int(8 * scale),
+            c_rect.centery - gauge_h // 2,
+            gauge_w,
+            gauge_h,
+        )
+
+        if is_eliminated:
+            pygame.draw.rect(
+                surface, (220, 220, 225), gauge_rect, border_radius=int(gauge_h // 2)
+            )
+            pygame.draw.rect(
+                surface,
+                (150, 150, 160),
+                gauge_rect,
+                width=1,
+                border_radius=int(gauge_h // 2),
+            )
+            lbl = self._font(int(10 * scale), bold=True).render(
+                "OUT", True, (120, 120, 130)
+            )
+            surface.blit(lbl, lbl.get_rect(center=gauge_rect.center))
+        elif st and st.dash_cooldown_remaining <= 0.0:
+            pygame.draw.rect(
+                surface, ACCENT_MINT, gauge_rect, border_radius=int(gauge_h // 2)
+            )
+            pygame.draw.rect(
+                surface,
+                INK_DARK,
+                gauge_rect,
+                width=max(1, int(2 * scale)),
+                border_radius=int(gauge_h // 2),
+            )
+            lbl = self._font(int(10 * scale), bold=True).render("DASH!", True, INK_DARK)
+            surface.blit(lbl, lbl.get_rect(center=gauge_rect.center))
+        elif st:
+            cd_ratio = max(
+                0.0, min(1.0, 1.0 - (st.dash_cooldown_remaining / DASH_COOLDOWN))
+            )
+            pygame.draw.rect(
+                surface, DOT_CREAM, gauge_rect, border_radius=int(gauge_h // 2)
+            )
+            fill_w = int(gauge_w * cd_ratio)
+            if fill_w > 0:
+                fill_subrect = pygame.Rect(gauge_rect.x, gauge_rect.y, fill_w, gauge_h)
+                pygame.draw.rect(
+                    surface,
+                    ACCENT_YELLOW,
+                    fill_subrect,
+                    border_radius=int(gauge_h // 2),
                 )
-
-                # Icono de avatar mini
-                avatar_cx = c_rect.x + int(24 * scale)
-                avatar_cy = c_rect.centery
-                draw_cute_avatar(
-                    screen,
-                    (avatar_cx, avatar_cy),
-                    int(15 * scale),
-                    color_hex=p.color if not is_eliminated else "#8D99AE",
-                    shape=p.shape,
-                    is_pinging=False,
-                    t=now,
-                )
-
-                # Nombre
-                p_name = p.name if len(p.name) <= 9 else (p.name[:8] + "…")
-                name_f = self._font(int(14 * scale), bold=True)
-                name_col = (140, 140, 150) if is_eliminated else INK_DARK
-                name_s = name_f.render(p_name, True, name_col)
-                screen.blit(name_s, (c_rect.x + int(46 * scale), c_rect.y + int(8 * scale)))
-
-                # 3 Corazones de vida
-                lives = st.lives if st else 0
-                heart_y = c_rect.y + int(38 * scale)
-                for h_idx in range(INITIAL_LIVES):
-                    hx = c_rect.x + int(54 * scale) + h_idx * int(18 * scale)
-                    _draw_heart(
-                        screen,
-                        (hx, heart_y),
-                        size=int(14 * scale),
-                        filled=(h_idx < lives),
-                        border_width=max(1, int(2 * scale)),
-                    )
-
-                # Indicador / Medidor de recarga de Dash
-                gauge_w = int(58 * scale)
-                gauge_h = int(24 * scale)
-                gauge_rect = pygame.Rect(
-                    c_rect.right - gauge_w - int(8 * scale),
-                    c_rect.centery - gauge_h // 2,
-                    gauge_w,
-                    gauge_h,
-                )
-
-                if is_eliminated:
-                    pygame.draw.rect(
-                        screen, (220, 220, 225), gauge_rect, border_radius=int(gauge_h // 2)
-                    )
-                    pygame.draw.rect(
-                        screen,
-                        (150, 150, 160),
-                        gauge_rect,
-                        width=1,
-                        border_radius=int(gauge_h // 2),
-                    )
-                    lbl = self._font(int(10 * scale), bold=True).render(
-                        "OUT", True, (120, 120, 130)
-                    )
-                    screen.blit(lbl, lbl.get_rect(center=gauge_rect.center))
-                elif st and st.dash_cooldown_remaining <= 0.0:
-                    pygame.draw.rect(
-                        screen, ACCENT_MINT, gauge_rect, border_radius=int(gauge_h // 2)
-                    )
-                    pygame.draw.rect(
-                        screen,
-                        INK_DARK,
-                        gauge_rect,
-                        width=max(1, int(2 * scale)),
-                        border_radius=int(gauge_h // 2),
-                    )
-                    lbl = self._font(int(10 * scale), bold=True).render("DASH!", True, INK_DARK)
-                    screen.blit(lbl, lbl.get_rect(center=gauge_rect.center))
-                elif st:
-                    cd_ratio = max(
-                        0.0, min(1.0, 1.0 - (st.dash_cooldown_remaining / DASH_COOLDOWN))
-                    )
-                    pygame.draw.rect(
-                        screen, DOT_CREAM, gauge_rect, border_radius=int(gauge_h // 2)
-                    )
-                    fill_w = int(gauge_w * cd_ratio)
-                    if fill_w > 0:
-                        fill_subrect = pygame.Rect(gauge_rect.x, gauge_rect.y, fill_w, gauge_h)
-                        pygame.draw.rect(
-                            screen,
-                            ACCENT_YELLOW,
-                            fill_subrect,
-                            border_radius=int(gauge_h // 2),
-                        )
-                    pygame.draw.rect(
-                        screen,
-                        INK_DARK,
-                        gauge_rect,
-                        width=max(1, int(2 * scale)),
-                        border_radius=int(gauge_h // 2),
-                    )
-                    cd_text = f"{st.dash_cooldown_remaining:.1f}s"
-                    lbl = self._font(int(10 * scale), bold=True).render(cd_text, True, INK_DARK)
-                    screen.blit(lbl, lbl.get_rect(center=gauge_rect.center))
+            pygame.draw.rect(
+                surface,
+                INK_DARK,
+                gauge_rect,
+                width=max(1, int(2 * scale)),
+                border_radius=int(gauge_h // 2),
+            )
+            cd_text = f"{st.dash_cooldown_remaining:.1f}s"
+            lbl = self._font(int(10 * scale), bold=True).render(cd_text, True, INK_DARK)
+            surface.blit(lbl, lbl.get_rect(center=gauge_rect.center))

@@ -118,6 +118,13 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   original order. Rebuilding sprites on each change costs ~5 ms on the Pi: keep their canvas
   small (margin 16, not 96: max frame 48 -> 41 ms).
 
+- A layer that **moves** (arena under screen shake): a colorkey blit of the whole sprite costs as much as a
+  full-screen pass (+7 ms on the Pi). Split it into opaque rectangles (centre and bands, plain blits)
+  plus four small corner boxes with the colorkey, and copy the static background only where the arena
+  does not cover it: bomb_dodge long-run p95 33.1 -> 28.5 ms. Verify the split with a mask at build time.
+- The reference (uncached) path must not share the cache helper: in bomb_dodge the "uncached" dim
+  silhouette went through the same cached sprite and hid a missing key field until the mutation test.
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.
