@@ -229,6 +229,8 @@ class LobbyRenderer:
         self._cached_qr_size: int = 0
         self._cached_qr_scaled: pygame.Surface | None = None
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
+        self._background: pygame.Surface | None = None
+        self._background_key: tuple[int, int, float] | None = None
         self.menu_options = ["INICIAR PARTIDA", "SONIDO: SÍ"]
         self.selected_menu_index: int = 0
         self.is_launching: bool = False
@@ -319,14 +321,21 @@ class LobbyRenderer:
     def _draw_background(
         self, screen: pygame.Surface, w: int, h: int, scale: float = 1.0
     ) -> None:
-        screen.fill(BG_CREAM)
-        step = int(36 * scale)
-        dot_r = max(2, int(4 * scale))
-        half_step = step // 2
-        for y in range(half_step, h, step):
-            offset = half_step if ((y // step) % 2 == 1) else 0
-            for x in range(half_step + offset, w, step):
-                pygame.draw.circle(screen, DOT_CREAM, (x, y), dot_r)
+        # El fondo no cambia entre fotogramas: se dibuja una vez y se copia.
+        key = (w, h, scale)
+        if self._background_key != key:
+            background = pygame.Surface((w, h))
+            background.fill(BG_CREAM)
+            step = int(36 * scale)
+            dot_r = max(2, int(4 * scale))
+            half_step = step // 2
+            for y in range(half_step, h, step):
+                offset = half_step if ((y // step) % 2 == 1) else 0
+                for x in range(half_step + offset, w, step):
+                    pygame.draw.circle(background, DOT_CREAM, (x, y), dot_r)
+            self._background = background.convert() if pygame.display.get_surface() else background
+            self._background_key = key
+        screen.blit(self._background, (0, 0))
 
     def _draw_left_panel(
         self, screen: pygame.Surface, rect: pygame.Rect, now: float, scale: float = 1.0

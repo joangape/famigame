@@ -1,0 +1,127 @@
+#cloud-config
+# Famigame: configuración del primer arranque (ver docs/deploy-rpi.md).
+
+hostname: famigame
+
+users:
+  - name: famigame
+    gecos: Famigame
+    shell: /bin/bash
+    groups: [sudo, video, render, input, audio, netdev]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+__SSH_KEYS__
+
+ssh_pwauth: false
+
+write_files:
+  - path: /etc/polkit-1/rules.d/50-famigame.rules
+    permissions: "0644"
+    content: |
+      // El juego, sin sesión de escritorio, necesita crear la WiFi propia.
+      polkit.addRule(function(action, subject) {
+        if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+            subject.user === "famigame")
+          return polkit.Result.YES;
+      });
+
+  - path: /etc/asound.conf
+    permissions: "0644"
+    content: |
+      # Sonido por HDMI (tarjeta 1), no por la toma de auriculares.
+      defaults.pcm.card 1
+      defaults.ctl.card 1
+
+  - path: /etc/systemd/system/famigame.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Famigame
+      After=NetworkManager.service systemd-user-sessions.service
+      Conflicts=getty@tty1.service
+      After=getty@tty1.service
+
+      [Service]
+      User=famigame
+      WorkingDirectory=/home/famigame/famigame
+      PAMName=login
+      TTYPath=/dev/tty1
+      StandardInput=tty
+      StandardOutput=journal
+      StandardError=journal
+      Environment=SDL_VIDEODRIVER=kmsdrm SDL_RENDER_DRIVER=opengles2 PYTHONUNBUFFERED=1
+      ExecStart=/home/famigame/famigame/.venv/bin/python main.py --fullscreen
+      Restart=on-failure
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/systemd/system/famigame-install.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Instalación de Famigame
+      Wants=network-online.target
+      After=network-online.target
+      ConditionPathExists=!/var/lib/famigame-installed
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/famigame-install
+      StandardOutput=journal+console
+      StandardError=journal+console
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/sbin/famigame-install
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Se repite en cada arranque hasta que termina bien.
+      set -euo pipefail
+      APP=/home/famigame/famigame
+      LOG=/var/log/famigame-install.log
+
+      # Copia el registro a la partición de arranque, legible desde otro equipo.
+      trap 'cp "$LOG" /boot/firmware/famigame-install.log || true' EXIT
+      exec > >(tee -a "$LOG") 2>&1
+      echo "== Instalando Famigame: $(date)"
+
+      for _ in $(seq 60); do
+        getent hosts pypi.org >/dev/null && break
+        sleep 5
+      done
+      if ! getent hosts pypi.org >/dev/null; then
+        echo "== ERROR: sin Internet. Conecta el cable de red y reinicia."
+        exit 1
+      fi
+
+      echo "== Red: $(hostname -I)"
+
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y python3-venv dnsmasq-base libgbm1 libegl1 libgles2 libgl1-mesa-dri
+
+      mkdir -p "$APP"
+      tar -xzf /boot/firmware/famigame.tar.gz -C "$APP"
+      chown -R famigame:famigame "$APP"
+
+      runuser -u famigame -- python3 -m venv "$APP/.venv"
+      runuser -u famigame -- env PIP_CONFIG_FILE=/dev/null "$APP/.venv/bin/pip" install \
+        --no-cache-dir --only-binary=:all: -r "$APP/requirements.txt"
+
+      systemctl daemon-reload
+      systemctl enable famigame.service
+      systemctl disable getty@tty1.service
+      touch /var/lib/famigame-installed
+      echo "== Instalación completada: $(date). Reiniciando."
+      systemctl --no-block reboot
+
+runcmd:
+  - [systemctl, enable, --now, ssh]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, famigame-install.service]
+  - [systemctl, start, --no-block, famigame-install.service]

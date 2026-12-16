@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import re
+import socket
 import sys
 import time
 
@@ -33,6 +35,12 @@ def parse_resolution(res_str: str) -> tuple[int, int]:
             f"Resolution {w}x{h} too small. Minimum supported resolution is 960x540."
         )
     return w, h
+
+
+def find_free_port(host: str) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        return sock.getsockname()[1]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -98,11 +106,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         start_background_server(state, host=args.host, port=actual_port)
     except OSError as err:
-        if getattr(err, "errno", None) == 48:
-            start_background_server(state, host=args.host, port=0)
-            actual_port = 0
-        else:
+        if err.errno != errno.EADDRINUSE:
             raise
+        actual_port = find_free_port(args.host)
+        start_background_server(state, host=args.host, port=actual_port)
+        print(f"Puerto {args.port} ocupado: se usa el {actual_port}.", file=sys.stderr)
 
     url = f"http://{get_local_ip()}:{actual_port}"
 
@@ -110,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     flags = pygame.FULLSCREEN if args.fullscreen else 0
     screen = pygame.display.set_mode((res_w, res_h), flags)
     pygame.display.set_caption("Famigame - Lobby")
+    if args.fullscreen:
+        pygame.mouse.set_visible(False)
 
     sound_engine = get_sound_engine()
     if args.mute:

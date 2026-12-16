@@ -117,6 +117,8 @@ python3 main.py --fullscreen --fhd
 python3 main.py --debug-gamepad
 ```
 
+Para dejarlo instalado y arrancando solo en una Raspberry Pi, consulta [docs/deploy-rpi.md](docs/deploy-rpi.md).
+
 ### Argumentos CLI Principales
 | Argumento | Descripción |
 |---|---|

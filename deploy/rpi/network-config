@@ -1,0 +1,18 @@
+# Famigame: red del primer arranque. Con cable de red no hay que tocar nada.
+# Para usar tu WiFi, quita el "#" inicial de las líneas del bloque "wifis"
+# y sustituye NOMBRE_DE_TU_WIFI y CONTRASEÑA (respetando las comillas
+# y los espacios).
+network:
+  version: 2
+  ethernets:
+    eth0:
+      dhcp4: true
+      optional: true
+#  wifis:
+#    wlan0:
+#      dhcp4: true
+#      optional: true
+#      regulatory-domain: ES
+#      access-points:
+#        "NOMBRE_DE_TU_WIFI":
+#          password: "CONTRASEÑA"
