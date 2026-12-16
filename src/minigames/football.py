@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import math
 import random
 import threading
@@ -14,6 +15,7 @@ from src.host_ui import (
     CARD_WHITE,
     INK_DARK,
     _draw_shadow_card,
+    _star_points,
     draw_cute_avatar,
 )
 from src.minigames.base import BaseMinigame
@@ -80,6 +82,38 @@ DIRECTION_VECTORS: dict[str, tuple[float, float]] = {
 }
 
 
+@functools.lru_cache(maxsize=512)
+def _avatar_translation_safe(shape: str, radius: int) -> bool:
+    """
+    Si el avatar se dibuja igual en un lienzo que en la pantalla, estén donde estén. Casi todo el
+    dibujo usa enteros, pero la estrella y la gota calculan los vértices con decimales y pygame los
+    trunca: si un vértice cae a una milmillonésima de un entero (el radio es múltiplo de 25 y el
+    radio por 1,12 sale 28,000000000000004), el truncado depende del error de redondeo de la suma
+    con la posición del centro, y el sprite pinta distinto que a mano. Esos tamaños se dibujan a mano.
+    """
+    r = max(10, int(radius))
+    if shape == "star":
+        points = _star_points(0.0, 0.0, r * 1.12, r * 0.56, 5)
+    elif shape == "drop":
+        points = [(0.0, -r * 1.12)]
+        for i in range(17):
+            ang = -math.pi * 0.15 + (math.pi * 1.3 * i / 16)
+            points.append((math.cos(ang) * r * 0.92, r * 0.15 + math.sin(ang) * r * 0.85))
+    else:
+        return True
+    for point in points:
+        for v in point:
+            d = v - round(v)
+            if d != 0.0 and abs(d) < 1e-9 and not (round(v) == 0 and d > 0):
+                return False
+    return True
+
+
+def _avatar_half(radius: int) -> int:
+    """Medio lado del cuadrado que contiene el avatar (la figura más ancha sobresale 1,12 radios)."""
+    return int(max(10, radius) * 1.25) + 4
+
+
 @dataclass
 class Footballer:
     player: Player
@@ -128,6 +162,17 @@ class FootballMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa y los sprites en caché; False dibuja todo a mano en cada fotograma y es
+        # la referencia con la que las pruebas comparan píxeles
+        # (tests/test_football_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._rings: dict[tuple, pygame.Surface] = {}
+        self._bodies: dict[tuple, tuple[pygame.Surface, tuple[int, int]]] = {}
+        self._roster: dict[tuple, tuple[pygame.Surface, int]] = {}
+        self._board: tuple[tuple, pygame.Surface] | None = None
+        self._texts: dict[tuple, pygame.Surface] = {}
         super().__init__(
             info=info,
             players=players or [],
@@ -502,13 +547,32 @@ class FootballMinigame(BaseMinigame):
                 left, top = pt(r.left, r.top)
                 return pygame.Rect(left, top, int(r.width * s), int(r.height * s))
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_field(screen, s, pt, rect)
+            if self.scene_cache_enabled:
+                self._blit_scene(screen, w, h, s, pt, rect)
+            else:
+                _draw_neobrutalist_background(screen, w, h)
+                self._render_field(screen, s, pt, rect)
             self._render_players(screen, s, pt, now)
             self._render_ball(screen, s, pt)
             self._render_hud(screen, s, pt, now)
             if self.celebration > 0.0 and self.last_scorer:
                 self._render_goal_banner(screen, s, pt)
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, s: float, pt, rect) -> None:
+        """
+        El fondo (727 círculos) y el campo (porterías, césped, líneas y postes) son lo primero que se
+        dibuja y no cambian en toda la partida: se dibujan una vez en una capa y se copian de una vez.
+        Solo la rehace un cambio de tamaño. Todo lo demás va encima, en el mismo orden que antes.
+        """
+        key = (w, h)
+        if self._scene is None or self._scene_key != key:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            _draw_neobrutalist_background(scene, w, h)
+            self._render_field(scene, s, pt, rect)
+            self._scene, self._scene_key = scene, key
+        screen.blit(self._scene, (0, 0))
 
     def _render_field(self, screen, s, pt, rect) -> None:
         line = max(2, int(3 * s))
@@ -556,21 +620,93 @@ class FootballMinigame(BaseMinigame):
             center = pt(f.x, f.y)
             color = TEAM_COLORS[f.team]
             zone = int(KICK_RADIUS * s)
-            ring = pygame.Surface((zone * 2 + 4, zone * 2 + 4), pygame.SRCALPHA)
             alpha = 200 if f.kick_flash > 0.0 else (90 if f.kick_cooldown == 0.0 else 40)
-            pygame.draw.circle(ring, (*color, alpha), (zone + 2, zone + 2), zone, max(2, int(3 * s)))
+            width = max(2, int(3 * s))
+            if self.scene_cache_enabled:
+                ring = self._ring_sprite(color, alpha, zone, width)
+            else:
+                ring = self._draw_ring(color, alpha, zone, width)
             screen.blit(ring, (center[0] - zone - 2, center[1] - zone - 2))
 
             radius = int(PLAYER_RADIUS * s)
-            pygame.draw.circle(screen, color, (center[0], center[1] + int(4 * s)), radius + int(5 * s))
-            pygame.draw.circle(screen, INK_DARK, (center[0], center[1] + int(4 * s)), radius + int(5 * s),
-                               max(1, int(2 * s)))
-            draw_cute_avatar(screen, center, radius, color_hex=f.player.color,
-                             shape=f.player.shape, is_pinging=False, t=now)
-            name = self._font(int(12 * s)).render(f.player.name[:10], True, INK_DARK)
-            tag = name.get_rect(centerx=center[0], top=center[1] + radius + int(8 * s))
-            pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(8 * s), int(2 * s)), border_radius=6)
-            screen.blit(name, tag)
+            if self.scene_cache_enabled and self._blit_body(screen, f, center, radius, s, now):
+                continue
+            self._draw_body(screen, f, center, radius, s, now)
+
+    @staticmethod
+    def _draw_ring(color, alpha: int, zone: int, width: int) -> pygame.Surface:
+        """La zona de impacto: un anillo translúcido sobre un lienzo transparente."""
+        ring = pygame.Surface((zone * 2 + 4, zone * 2 + 4), pygame.SRCALPHA)
+        pygame.draw.circle(ring, (*color, alpha), (zone + 2, zone + 2), zone, width)
+        return ring
+
+    def _ring_sprite(self, color, alpha: int, zone: int, width: int) -> pygame.Surface:
+        """El anillo solo cambia con el color del equipo, el estado del chut (3 alfas) y el tamaño."""
+        key = (color, alpha, zone, width)
+        ring = self._rings.get(key)
+        if ring is None:
+            if len(self._rings) >= 32:
+                self._rings.clear()
+            ring = self._draw_ring(color, alpha, zone, width)
+            if pygame.display.get_surface() is not None:
+                ring = ring.convert_alpha()
+            self._rings[key] = ring
+        return ring
+
+    def _draw_body(self, surface: pygame.Surface, f: Footballer, center: tuple[int, int], radius: int, s,
+                   now) -> pygame.Rect:
+        """
+        El círculo de color de detrás, el avatar y la placa del nombre. Devuelve lo que ocupan
+        (el círculo, el avatar y la placa) para calcular el lienzo del sprite.
+        """
+        color = TEAM_COLORS[f.team]
+        back = (center[0], center[1] + int(4 * s))
+        back_r = radius + int(5 * s)
+        pygame.draw.circle(surface, color, back, back_r)
+        pygame.draw.circle(surface, INK_DARK, back, back_r, max(1, int(2 * s)))
+        draw_cute_avatar(surface, center, radius, color_hex=f.player.color,
+                         shape=f.player.shape, is_pinging=False, t=now)
+        name = self._font(int(12 * s)).render(f.player.name[:10], True, INK_DARK)
+        tag = name.get_rect(centerx=center[0], top=center[1] + radius + int(8 * s))
+        plate = tag.inflate(int(8 * s), int(2 * s))
+        pygame.draw.rect(surface, CARD_WHITE, plate, border_radius=6)
+        surface.blit(name, tag)
+        half = _avatar_half(radius)
+        union = pygame.Rect(back[0] - back_r, back[1] - back_r, 2 * back_r, 2 * back_r)
+        union = union.union(pygame.Rect(center[0] - half, center[1] - half, 2 * half, 2 * half))
+        return union.union(plate)
+
+    def _blit_body(self, screen: pygame.Surface, f: Footballer, center: tuple[int, int], radius: int, s,
+                   now) -> bool:
+        """
+        El círculo, el avatar y la placa del nombre como un solo sprite. Solo cambia con el equipo,
+        el color, la forma, el nombre, el tamaño y el parpadeo (la única parte que depende del
+        tiempo); el lienzo se calcula a mano porque get_bounding_rect cuesta ~10 ms por sprite en la
+        Pi. Se pega solo si cabe entero en la pantalla (pygame recorta distinto lo que se sale) y si
+        el avatar se dibuja igual en cualquier posición. False si no se pudo.
+        """
+        if not _avatar_translation_safe(f.player.shape, radius):
+            return False
+        blinking = (now % 3.6) > 3.45
+        key = (s, f.team, f.player.color, f.player.shape, f.player.name[:10], radius, blinking)
+        cached = self._bodies.get(key)
+        if cached is None:
+            if len(self._bodies) >= 64:
+                self._bodies.clear()
+            # Se dibuja en el origen para saber cuánto ocupa y se vuelve a dibujar ya centrado.
+            used = self._draw_body(pygame.Surface((1, 1)), f, (0, 0), radius, s, 0.0)
+            canvas = used.inflate(8, 8)
+            sprite = pygame.Surface(canvas.size, pygame.SRCALPHA)
+            self._draw_body(sprite, f, (-canvas.x, -canvas.y), radius, s, 3.5 if blinking else 0.0)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            cached = self._bodies[key] = (sprite, canvas.topleft)
+        sprite, offset = cached
+        topleft = (center[0] + offset[0], center[1] + offset[1])
+        if not screen.get_rect().contains(pygame.Rect(topleft, sprite.get_size())):
+            return False
+        screen.blit(sprite, topleft)
+        return True
 
     def _render_ball(self, screen, s, pt) -> None:
         center = pt(self.ball.x, self.ball.y)
@@ -587,25 +723,55 @@ class FootballMinigame(BaseMinigame):
                                max(2, int(r * 0.28)))
         pygame.draw.circle(screen, INK_DARK, center, r, max(1, int(2 * s)))
 
+    def _text(self, size: int, text: str) -> pygame.Surface:
+        """El texto ya dibujado. Solo cambia con el marcador y los avisos, así que se guarda."""
+        if not self.scene_cache_enabled:
+            return self._font(size).render(text, True, INK_DARK)
+        key = (max(10, size), text)
+        surf = self._texts.get(key)
+        if surf is None:
+            if len(self._texts) >= 128:
+                self._texts.clear()
+            surf = self._texts[key] = self._font(size).render(text, True, INK_DARK)
+        return surf
+
     def _render_hud(self, screen, s, pt, now) -> None:
         board = pygame.Rect(0, 0, int(380 * s), int(64 * s))
         board.midtop = pt(640, 22)
-        _draw_shadow_card(screen, board, fill=CARD_WHITE, radius=int(16 * s),
-                          shadow_offset=int(5 * s), border_width=max(2, int(4 * s)))
         half = board.width // 2
-        for i, team in enumerate((LEFT, RIGHT)):
-            part = pygame.Rect(board.x + i * half, board.y, half, board.height).inflate(-int(10 * s), -int(10 * s))
-            pygame.draw.rect(screen, TEAM_COLORS[team], part, border_radius=int(10 * s))
-            label = self._font(int(18 * s)).render(TEAM_NAMES[team], True, INK_DARK)
-            goals = self._font(int(34 * s)).render(str(self.goals[team]), True, INK_DARK)
-            if team == LEFT:
-                screen.blit(label, label.get_rect(midleft=(part.left + int(12 * s), part.centery)))
-                screen.blit(goals, goals.get_rect(midright=(part.right - int(12 * s), part.centery)))
-            else:
-                screen.blit(goals, goals.get_rect(midleft=(part.left + int(12 * s), part.centery)))
-                screen.blit(label, label.get_rect(midright=(part.right - int(12 * s), part.centery)))
+        parts = [pygame.Rect(board.x + i * half, board.y, half, board.height).inflate(-int(10 * s), -int(10 * s))
+                 for i in range(2)]
+        labels = [self._text(int(18 * s), TEAM_NAMES[team]) for team in (LEFT, RIGHT)]
+        goals = [self._text(int(34 * s), str(self.goals[team])) for team in (LEFT, RIGHT)]
+        # Dónde cae cada texto: el nombre del equipo en el borde de fuera y los goles en el de dentro.
+        label_rects = [
+            labels[0].get_rect(midleft=(parts[0].left + int(12 * s), parts[0].centery)),
+            labels[1].get_rect(midright=(parts[1].right - int(12 * s), parts[1].centery)),
+        ]
+        goal_rects = [
+            goals[0].get_rect(midright=(parts[0].right - int(12 * s), parts[0].centery)),
+            goals[1].get_rect(midleft=(parts[1].left + int(12 * s), parts[1].centery)),
+        ]
+        # En el original los textos del equipo rojo se pintaban antes que la mitad azul: si la tapan
+        # (a tamaños muy pequeños) hay que respetar ese orden.
+        in_order = not any(rect.colliderect(parts[1]) for rect in (label_rects[0], goal_rects[0]))
+        sprite = self._board_sprite(screen, board, parts, s) if in_order else None
+        if sprite is not None:
+            # La tarjeta y las dos mitades de colores de una vez; luego los textos (en el original cada
+            # mitad se pintaba con sus textos, pero no se pisan: lo comprueba _board_sprite).
+            screen.blit(sprite, board.topleft)
+            for i in range(2):
+                screen.blit(labels[i], label_rects[i])
+                screen.blit(goals[i], goal_rects[i])
+        else:
+            _draw_shadow_card(screen, board, fill=CARD_WHITE, radius=int(16 * s),
+                              shadow_offset=int(5 * s), border_width=max(2, int(4 * s)))
+            for i, team in enumerate((LEFT, RIGHT)):
+                pygame.draw.rect(screen, TEAM_COLORS[team], parts[i], border_radius=int(10 * s))
+                screen.blit(labels[i], label_rects[i])
+                screen.blit(goals[i], goal_rects[i])
 
-        hint = self._font(int(14 * s)).render(f"¡Gana el primero en marcar {GOALS_TO_WIN}!", True, INK_DARK)
+        hint = self._text(int(14 * s), f"¡Gana el primero en marcar {GOALS_TO_WIN}!")
         screen.blit(hint, hint.get_rect(midtop=(board.centerx, board.bottom + int(10 * s))))
 
         # Plantillas a cada lado del marcador.
@@ -614,20 +780,74 @@ class FootballMinigame(BaseMinigame):
             for i, f in enumerate(members):
                 step = 34
                 x = 640 - 230 - i * step if team == LEFT else 640 + 230 + i * step
-                draw_cute_avatar(screen, pt(x, 54), int(14 * s),
-                                 color_hex=f.player.color if f.connected else "#8D99AE",
-                                 shape=f.player.shape, is_pinging=False, t=now)
+                color_hex = f.player.color if f.connected else "#8D99AE"
+                if not (self.scene_cache_enabled
+                        and self._blit_roster_avatar(screen, pt(x, 54), int(14 * s), color_hex, f.player.shape, now)):
+                    draw_cute_avatar(screen, pt(x, 54), int(14 * s), color_hex=color_hex,
+                                     shape=f.player.shape, is_pinging=False, t=now)
                 pygame.draw.line(screen, TEAM_COLORS[team], pt(x - 12, 76), pt(x + 12, 76), max(2, int(4 * s)))
+
+    def _board_sprite(self, screen: pygame.Surface, board: pygame.Rect, parts: list[pygame.Rect],
+                      s) -> pygame.Surface | None:
+        """
+        El marcador sin textos (tarjeta con sombra y las dos mitades de colores) como sprite: solo
+        cambia con el tamaño. Se pega solo si cabe entero en la pantalla (pygame recorta distinto lo
+        que se sale). None si no se puede (las mitades se pisan).
+        """
+        if not self.scene_cache_enabled:
+            return None
+        shadow = int(5 * s)
+        size = (board.w + shadow, board.h + shadow)
+        if not screen.get_rect().contains(pygame.Rect(board.topleft, size)):
+            return None
+        if parts[0].right > parts[1].left:  # las mitades se pisarían de otra forma
+            return None
+        key = (s, board.size, shadow)
+        if self._board is None or self._board[0] != key:
+            sprite = pygame.Surface(size, pygame.SRCALPHA)
+            _draw_shadow_card(sprite, pygame.Rect((0, 0), board.size), fill=CARD_WHITE, radius=int(16 * s),
+                              shadow_offset=shadow, border_width=max(2, int(4 * s)))
+            for i, team in enumerate((LEFT, RIGHT)):
+                pygame.draw.rect(sprite, TEAM_COLORS[team], parts[i].move(-board.x, -board.y),
+                                 border_radius=int(10 * s))
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            self._board = (key, sprite)
+        return self._board[1]
+
+    def _blit_roster_avatar(self, screen: pygame.Surface, center: tuple[int, int], radius: int, color_hex: str,
+                            shape: str, now: float) -> bool:
+        """Un avatar de la plantilla como sprite (solo cambia con el color, la forma, el tamaño y el parpadeo)."""
+        if not _avatar_translation_safe(shape, radius):
+            return False
+        half = _avatar_half(radius)
+        topleft = (center[0] - half, center[1] - half)
+        if not screen.get_rect().contains(pygame.Rect(topleft, (2 * half, 2 * half))):
+            return False
+        blinking = (now % 3.6) > 3.45
+        key = (color_hex, shape, radius, blinking)
+        sprite = self._roster.get(key)
+        if sprite is None:
+            if len(self._roster) >= 64:
+                self._roster.clear()
+            sprite = pygame.Surface((2 * half, 2 * half), pygame.SRCALPHA)
+            draw_cute_avatar(sprite, (half, half), radius, color_hex=color_hex, shape=shape,
+                             is_pinging=False, t=3.5 if blinking else 0.0)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            self._roster[key] = sprite
+        screen.blit(sprite, topleft)
+        return True
 
     def _render_goal_banner(self, screen, s, pt) -> None:
         card = pygame.Rect(0, 0, int(560 * s), int(130 * s))
         card.center = pt(*FIELD.center)
         _draw_shadow_card(screen, card, fill=ACCENT_YELLOW, radius=int(24 * s),
                           shadow_offset=int(10 * s), border_width=max(3, int(6 * s)))
-        title = self._font(int(52 * s)).render("¡GOOOL!", True, INK_DARK)
+        title = self._text(int(52 * s), "¡GOOOL!")
         screen.blit(title, title.get_rect(center=(card.centerx, card.centery - int(18 * s))))
         team = self.last_scorer or LEFT
-        sub = self._font(int(20 * s)).render(f"Marca el equipo {TEAM_NAMES[team]}", True, INK_DARK)
+        sub = self._text(int(20 * s), f"Marca el equipo {TEAM_NAMES[team]}")
         pill = sub.get_rect(center=(card.centerx, card.centery + int(36 * s))).inflate(int(24 * s), int(8 * s))
         pygame.draw.rect(screen, TEAM_COLORS[team], pill, border_radius=pill.height // 2)
         pygame.draw.rect(screen, INK_DARK, pill, width=max(1, int(2 * s)), border_radius=pill.height // 2)

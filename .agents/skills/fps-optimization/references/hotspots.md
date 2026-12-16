@@ -146,6 +146,10 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   x 1.12 = 28.000000000000004) the float rounding depends on the size of the centre coordinate, so the sprite pasted
   at x=476 differs from the shape drawn there. Detect those sizes (a vertex within 1e-9 of an integer) and draw them
   by hand. Cards whose avatar or text stick out of the card at small scales also have to be drawn by hand.
+- Football (21.5 -> 38.5 FPS): the kick-zone ring was a new `SRCALPHA` surface plus `draw.circle` per player and frame; it only
+  takes 3 alphas per team colour, so 6 sprites cover the whole match. A moving player (backdrop circle + avatar + name plate) as **one**
+  sprite with a fixed size (keyed by team, colour, shape, name, scale, blink) pays when the order of the original drawing is kept inside
+  the sprite; the canvas is the union of the drawn rectangles (no `get_bounding_rect`).
 - Update savings are not always visible: in king_of_the_hill (4 players) a cheaper `update` (-1.0 ms) made `render`
   1 ms longer (the first blit waits for the previous flip's upload), so the total did not move. Judge update-side
   changes by total p50/p95, not by the `update` column.
