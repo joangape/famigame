@@ -104,6 +104,17 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   + shadow + name tag keyed by size) was slower: every new size (jump, fall) builds a
   sprite, and a few primitive calls per entity are cheaper than an alpha blit plus misses.
 
+- Per-pixel-alpha layers for **scattered** effects (smoke particles in firefighters: a full-screen
+  `SRCALPHA` layer, ~19 ms of 43 ms render on the Pi): group the particles by overlapping
+  bounding boxes (grid + union-find) and give each group a small layer. Circles in a group keep
+  their order (each overwrites the previous one in the layer, then one blend), groups do not
+  touch, so the pixels are identical. Render 43 -> 24 ms with ~30 particles.
+- A persistent copy of the static layer that also holds the **slowly changing** cells (burnt,
+  burning, wet): diff a per-cell code each frame, and for the changed cells restore the
+  background and redraw every cell whose area (plus the stroke width) touches them, in the
+  original order. Rebuilding sprites on each change costs ~5 ms on the Pi: keep their canvas
+  small (margin 16, not 96: max frame 48 -> 41 ms).
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.

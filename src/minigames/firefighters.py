@@ -9,7 +9,7 @@ propio generador, para que con la misma semilla se propague igual.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import random
 import threading
@@ -371,6 +371,16 @@ class Particle:
     age: float = 0.0
 
 
+@dataclass
+class _GroundLayer:
+    """La casa dibujada con el suelo quemado, ardiendo o mojado, y lo que muestra cada celda."""
+
+    background: pygame.Surface  # la casa sola, de la que sale esta copia
+    fire: FireGrid
+    surface: pygame.Surface
+    codes: dict[tuple[int, int], int] = field(default_factory=dict)
+
+
 class FirefightersMinigame(BaseMinigame):
     """
     Cooperativo. Con [A] se llenan cubos, se lanzan al fuego o se pasan al
@@ -391,6 +401,12 @@ class FirefightersMinigame(BaseMinigame):
         self._fonts: dict[int, pygame.font.Font] = {}
         self._rng = rng or random.Random()
         self._background: tuple[tuple, pygame.Surface] | None = None
+        self._ground: _GroundLayer | None = None
+        self._texts: dict[tuple, pygame.Surface] = {}
+        self._sprites: dict[tuple, tuple[pygame.Surface, tuple[int, int]]] = {}
+        # Dibujos ya hechos (ver render). Se pueden apagar para compararlos píxel a píxel con
+        # el dibujado completo (tests/test_firefighters_scene_cache.py).
+        self.scene_cache_enabled: bool = True
         super().__init__(
             info=info,
             players=players or [],
@@ -907,9 +923,11 @@ class FirefightersMinigame(BaseMinigame):
             key = (w, h, self.house.name)
             if self._background is None or self._background[0] != key:
                 self._background = (key, self._draw_house((w, h), s, pt, cell_rect))
-            screen.blit(self._background[1], (0, 0))
-
-            self._render_ground(screen, s, cell_rect)
+            if self.scene_cache_enabled:
+                screen.blit(self._ground_layer(s, cell_rect), (0, 0))
+            else:
+                screen.blit(self._background[1], (0, 0))
+                self._render_ground(screen, s, cell_rect)
             self._render_targets(screen, s, pt, cell_rect)
             self._render_flames(screen, s, pt)
             self._render_pets(screen, s, pt)
@@ -1020,21 +1038,61 @@ class FirefightersMinigame(BaseMinigame):
 
     def _render_ground(self, screen, s, cell_rect) -> None:
         """Celdas quemadas, chamuscadas y mojadas."""
+        for cell in self.fire.flammable:
+            self._draw_ground_cell(screen, cell, s, cell_rect(*cell))
+
+    def _draw_ground_cell(self, screen, cell, s, r: pygame.Rect) -> None:
         fire = self.fire
+        if cell in fire.burnt:
+            pygame.draw.rect(screen, (62, 56, 62), r)
+            pygame.draw.line(screen, (38, 34, 40), (r.x + r.w // 5, r.y + r.h // 4),
+                             (r.centerx, r.centery + r.h // 4), max(2, int(3 * s)))
+            pygame.draw.circle(screen, (96, 88, 94), (r.right - r.w // 4, r.y + r.h // 3),
+                               max(2, int(4 * s)))
+        elif fire.level[cell]:
+            glow = ((255, 214, 120), (255, 176, 100), (246, 128, 96))[fire.level[cell] - 1]
+            pygame.draw.rect(screen, glow, r)
+        elif cell in fire.wet:
+            pygame.draw.rect(screen, (150, 196, 224), r.inflate(-int(6 * s), -int(6 * s)),
+                             border_radius=int(12 * s))
+
+    def _ground_layer(self, s, cell_rect) -> pygame.Surface:
+        """
+        La casa con las celdas quemadas, ardiendo o mojadas ya pintadas. Esas celdas cambian
+        solo en los pasos del fuego (cada 0,5 s) o al apagar, así que se guardan: cada
+        fotograma se copia una superficie y, si alguna celda cambió, se rehace solo su entorno.
+        Pintar las ~160 celdas cada fotograma cuesta ~5 ms en la Raspberry Pi 3B+.
+        """
+        fire, bg = self.fire, self._background[1]
+        layer = self._ground
+        if layer is None or layer.background is not bg or layer.fire is not fire:
+            layer = self._ground = _GroundLayer(bg, fire, bg.copy())
+        codes = layer.codes
+        changed = []
         for cell in fire.flammable:
-            r = cell_rect(*cell)
+            # Lo mismo que decide _draw_ground_cell: quemada, nivel de fuego o mojada.
             if cell in fire.burnt:
-                pygame.draw.rect(screen, (62, 56, 62), r)
-                pygame.draw.line(screen, (38, 34, 40), (r.x + r.w // 5, r.y + r.h // 4),
-                                 (r.centerx, r.centery + r.h // 4), max(2, int(3 * s)))
-                pygame.draw.circle(screen, (96, 88, 94), (r.right - r.w // 4, r.y + r.h // 3),
-                                   max(2, int(4 * s)))
-            elif fire.level[cell]:
-                glow = ((255, 214, 120), (255, 176, 100), (246, 128, 96))[fire.level[cell] - 1]
-                pygame.draw.rect(screen, glow, r)
-            elif cell in fire.wet:
-                pygame.draw.rect(screen, (150, 196, 224), r.inflate(-int(6 * s), -int(6 * s)),
-                                 border_radius=int(12 * s))
+                code = -1
+            else:
+                code = fire.level[cell] or (-2 if cell in fire.wet else 0)
+            if code != codes.get(cell, 0):
+                codes[cell] = code
+                changed.append(cell)
+        if changed:
+            # Una celda dibuja algo más allá de sí misma (el grosor de una línea): se borra y se
+            # repinta, en el orden original, todo lo que pueda tocar la zona.
+            margin = max(2, int(3 * s)) + 2
+            dirty = [cell_rect(*cell).inflate(2 * margin, 2 * margin).clip(bg.get_rect())
+                     for cell in changed]
+            for area in dirty:
+                layer.surface.blit(bg, area, area)
+            for cell in fire.flammable:
+                if not codes.get(cell, 0):
+                    continue
+                r = cell_rect(*cell)
+                if r.inflate(2 * margin, 2 * margin).collidelist(dirty) >= 0:
+                    self._draw_ground_cell(layer.surface, cell, s, r)
+        return layer.surface
 
     def _render_targets(self, screen, s, pt, cell_rect) -> None:
         """Dónde caería el agua o a quién iría el cubo."""
@@ -1106,19 +1164,33 @@ class FirefightersMinigame(BaseMinigame):
             pygame.draw.circle(screen, INK_DARK, p(side * 4, -1), max(1, int(2 * u)))
         pygame.draw.circle(screen, ACCENT_CORAL, p(0, 5), max(1, int(2.5 * u)))
 
+    def _draw_waiting_pet(self, surface, s, center, kind: str) -> None:
+        pygame.draw.circle(surface, CARD_WHITE, center, int(18 * s))
+        pygame.draw.circle(surface, INK_DARK, center, int(18 * s), max(1, int(2 * s)))
+        self._draw_pet(surface, s, center, kind)
+
     def _render_pets(self, screen, s, pt) -> None:
         for pet in self.pets:
             if pet.state != "home":
                 continue
             center = pt(pet.x, pet.y)
-            pygame.draw.circle(screen, CARD_WHITE, center, int(18 * s))
-            pygame.draw.circle(screen, INK_DARK, center, int(18 * s), max(1, int(2 * s)))
-            self._draw_pet(screen, s, center, pet.kind)
+            if self.scene_cache_enabled:
+                # Mientras esperan en su sitio no se mueven: se dibujan una vez.
+                area = pygame.Rect(0, 0, int(80 * s), int(80 * s))
+                area.center = center
+                sprite, pos = self._sprite(
+                    ("pet", center, pet.kind, s), area,
+                    lambda canvas, dx, dy: self._draw_waiting_pet(
+                        canvas, s, (center[0] + dx, center[1] + dy), pet.kind),
+                    margin=int(8 * max(1.0, s)))
+                screen.blit(sprite, pos)
+            else:
+                self._draw_waiting_pet(screen, s, center, pet.kind)
             if self.pet_in_danger(pet) and int(self._clock * 5) % 2 == 0:
                 bubble = pt(pet.x, pet.y - 30)
                 pygame.draw.circle(screen, ACCENT_YELLOW, bubble, int(11 * s))
                 pygame.draw.circle(screen, INK_DARK, bubble, int(11 * s), max(1, int(2 * s)))
-                mark = self._font(int(18 * s)).render("!", True, INK_DARK)
+                mark = self._text(int(18 * s), "!")
                 screen.blit(mark, mark.get_rect(center=bubble))
 
     def _render_bucket(self, screen, s, center) -> None:
@@ -1168,7 +1240,7 @@ class FirefightersMinigame(BaseMinigame):
                 self._render_bucket(screen, s, hold)
             elif m.pet is not None:
                 self._draw_pet(screen, s, hold, self.pets[m.pet].kind, 0.85)
-            name = self._font(int(10 * s)).render(m.player.name[:10], True, INK_DARK)
+            name = self._text(int(10 * s), m.player.name[:10])
             tag = name.get_rect(centerx=pt(m.x, m.y)[0], top=pt(m.x, m.y + 14)[1])
             pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(6 * s), 0), border_radius=5)
             screen.blit(name, tag)
@@ -1190,63 +1262,192 @@ class FirefightersMinigame(BaseMinigame):
     def _render_particles(self, screen, s, pt) -> None:
         if not self.particles:
             return
+        if not self.scene_cache_enabled:
+            self._render_particles_full(screen, s, pt)
+            return
+        self._render_particles_grouped(screen, s, pt)
+
+    def _particle_circle(self, p: Particle, s, pt) -> tuple[tuple[int, int, int, int], tuple[int, int], int]:
+        fade = 1.0 - p.age / p.life
+        return (*p.color, int(190 * fade)), pt(p.x, p.y), max(1, int(p.size * s * (1.4 - 0.4 * fade)))
+
+    def _render_particles_full(self, screen, s, pt) -> None:
+        """Dibujado original: una capa transparente del tamaño de la pantalla con todas."""
         layer = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
         for p in self.particles:
-            fade = 1.0 - p.age / p.life
-            pygame.draw.circle(layer, (*p.color, int(190 * fade)), pt(p.x, p.y),
-                               max(1, int(p.size * s * (1.4 - 0.4 * fade))))
+            color, center, radius = self._particle_circle(p, s, pt)
+            pygame.draw.circle(layer, color, center, radius)
         screen.blit(layer, (0, 0))
 
+    def _render_particles_grouped(self, screen, s, pt) -> None:
+        """
+        Igual que `_render_particles_full`, pero con una capa pequeña por cada grupo de
+        partículas que se tocan, no una del tamaño de la pantalla (crearla y mezclarla cuesta
+        ~20 ms en la Raspberry Pi 3B+). Dentro de la capa cada círculo sobrescribe al anterior
+        y la capa se mezcla de una vez con la pantalla: las partículas que se solapan (y solo
+        esas) deben compartir capa y orden; las demás no se afectan entre sí.
+        """
+        bounds = screen.get_rect()
+        circles = [self._particle_circle(p, s, pt) for p in self.particles]
+        boxes: list[pygame.Rect] = []
+        for _, (cx, cy), radius in circles:
+            box = pygame.Rect(cx - radius - 1, cy - radius - 1, 2 * radius + 3, 2 * radius + 3)
+            boxes.append(box.clip(bounds))
+        # Grupos de cajas que se solapan, con una rejilla para no comparar todas con todas.
+        parent = list(range(len(boxes)))
+
+        def find(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        grid: dict[tuple[int, int], list[int]] = {}
+        for i, box in enumerate(boxes):
+            if box.w == 0 or box.h == 0:
+                continue  # fuera de la pantalla: no pinta nada
+            for gx in range(box.left // 32, box.right // 32 + 1):
+                for gy in range(box.top // 32, box.bottom // 32 + 1):
+                    cell = grid.setdefault((gx, gy), [])
+                    for j in cell:
+                        if boxes[j].colliderect(box):
+                            parent[find(i)] = find(j)
+                    cell.append(i)
+        groups: dict[int, list[int]] = {}
+        for i, box in enumerate(boxes):
+            if box.w and box.h:
+                groups.setdefault(find(i), []).append(i)
+        for members in groups.values():
+            area = boxes[members[0]].unionall([boxes[i] for i in members[1:]])
+            layer = pygame.Surface(area.size, pygame.SRCALPHA)
+            for i in members:  # en el orden original
+                color, (cx, cy), radius = circles[i]
+                pygame.draw.circle(layer, color, (cx - area.x, cy - area.y), radius)
+            screen.blit(layer, area.topleft)
+
+    def _text(self, size: int, value: str, color=INK_DARK) -> pygame.Surface:
+        """Texto ya renderizado: casi todos los de la partida se repiten fotograma tras fotograma."""
+        if not self.scene_cache_enabled:
+            return self._font(size).render(value, True, color)
+        key = (size, value, color)
+        surf = self._texts.get(key)
+        if surf is None:
+            if len(self._texts) >= 128:  # los nombres y los marcadores son pocos: cota de seguridad
+                self._texts.clear()
+            surf = self._texts[key] = self._font(size).render(value, True, color)
+        return surf
+
+    def _sprite(self, key: tuple, area: pygame.Rect, draw,
+                margin: int = 96) -> tuple[pygame.Surface, tuple[int, int]]:
+        """
+        Dibujo con transparencia guardado por `key`. `draw(canvas, dx, dy)` lo pinta en una
+        superficie vacía como lo pintaría en pantalla, desplazado (dx, dy); `area` es donde se
+        espera que caiga (con margen) y se recorta a lo que realmente se dibujó. Devuelve la
+        superficie y su posición en pantalla.
+        """
+        entry = self._sprites.get(key)
+        if entry is None:
+            if len(self._sprites) >= 96:  # el marcador de fuego cambia cada 0,5 s: cota
+                self._sprites.clear()
+            area = area.inflate(2 * margin, 2 * margin)
+            canvas = pygame.Surface(area.size, pygame.SRCALPHA)
+            draw(canvas, -area.x, -area.y)
+            bounds = canvas.get_bounding_rect()
+            sprite = canvas.subsurface(bounds).copy()
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            entry = self._sprites[key] = (sprite, (area.x + bounds.x, area.y + bounds.y))
+        return entry
+
     def _render_hud(self, screen, s, pt) -> None:
-        def panel(x, width, fill) -> pygame.Rect:
-            r = pygame.Rect(pt(x, 16), (int(width * s), int(66 * s)))
-            _draw_shadow_card(screen, r, fill=fill, radius=int(16 * s),
+        def panel(x, width) -> pygame.Rect:
+            return pygame.Rect(pt(x, 16), (int(width * s), int(66 * s)))
+
+        def draw_panel(surface, r, fill, dx, dy) -> None:
+            _draw_shadow_card(surface, r.move(dx, dy), fill=fill, radius=int(16 * s),
                               shadow_offset=int(5 * s), border_width=max(2, int(4 * s)))
-            return r
 
-        def text(value, size, center) -> None:
-            surf = self._font(int(size * s)).render(value, True, INK_DARK)
-            screen.blit(surf, surf.get_rect(center=center))
+        def text(surface, value, size, center) -> None:
+            surf = self._text(int(size * s), value)
+            surface.blit(surf, surf.get_rect(center=center))
 
-        title = panel(136, 380, CARD_WHITE)
-        text("BOMBEROS", 26, (title.centerx, title.y + int(23 * s)))
-        text(self.house.name, 15, (title.centerx, title.y + int(49 * s)))
+        def card(key, r, draw) -> None:
+            """Cada tarjeta del marcador cambia rara vez: se dibuja entera una vez."""
+            if self.scene_cache_enabled:
+                sprite, pos = self._sprite(("hud", *key, tuple(r), s), r, draw,
+                                           margin=int(16 * max(1.0, s)))
+                screen.blit(sprite, pos)
+            else:
+                draw(screen, 0, 0)
+
+        title = panel(136, 380)
+
+        def draw_title(surface, dx, dy) -> None:
+            draw_panel(surface, title, CARD_WHITE, dx, dy)
+            text(surface, "BOMBEROS", 26, (title.centerx + dx, title.y + int(23 * s) + dy))
+            text(surface, self.house.name, 15, (title.centerx + dx, title.y + int(49 * s) + dy))
+
+        card(("title", self.house.name), title, draw_title)
 
         left = TIME_LIMIT - self.elapsed
-        clock = panel(532, 130, ACCENT_CORAL if left <= 20 else CARD_WHITE)
+        clock = panel(532, 130)
         seconds = max(0, math.ceil(left))
-        text(f"{seconds // 60}:{seconds % 60:02d}", 38, clock.center)
+        clock_fill = ACCENT_CORAL if left <= 20 else CARD_WHITE
 
-        pets = panel(678, 220, CARD_WHITE)
-        text(f"Rescatadas {self.rescued}/{len(self.pets)}", 17, (pets.centerx, pets.y + int(19 * s)))
-        for i, pet in enumerate(self.pets):
-            center = (pets.centerx + int((i - (len(self.pets) - 1) / 2) * 38 * s), pets.y + int(46 * s))
-            fill = {"rescued": ACCENT_MINT, "fled": (170, 170, 178)}.get(pet.state, CARD_WHITE)
-            pygame.draw.circle(screen, fill, center, int(15 * s))
-            self._draw_pet(screen, s, center, pet.kind, 0.7)
-            if pet.state == "fled":
-                d = int(10 * s)
-                pygame.draw.line(screen, INK_DARK, (center[0] - d, center[1] + d),
-                                 (center[0] + d, center[1] - d), max(2, int(3 * s)))
+        def draw_clock(surface, dx, dy) -> None:
+            draw_panel(surface, clock, clock_fill, dx, dy)
+            text(surface, f"{seconds // 60}:{seconds % 60:02d}", 38,
+                 (clock.centerx + dx, clock.centery + dy))
+
+        card(("clock", seconds, clock_fill), clock, draw_clock)
+
+        pets = panel(678, 220)
+
+        def draw_pets(surface, dx, dy) -> None:
+            draw_panel(surface, pets, CARD_WHITE, dx, dy)
+            text(surface, f"Rescatadas {self.rescued}/{len(self.pets)}", 17,
+                 (pets.centerx + dx, pets.y + int(19 * s) + dy))
+            for i, pet in enumerate(self.pets):
+                center = (pets.centerx + int((i - (len(self.pets) - 1) / 2) * 38 * s) + dx,
+                          pets.y + int(46 * s) + dy)
+                fill = {"rescued": ACCENT_MINT, "fled": (170, 170, 178)}.get(pet.state, CARD_WHITE)
+                pygame.draw.circle(surface, fill, center, int(15 * s))
+                self._draw_pet(surface, s, center, pet.kind, 0.7)
+                if pet.state == "fled":
+                    d = int(10 * s)
+                    pygame.draw.line(surface, INK_DARK, (center[0] - d, center[1] + d),
+                                     (center[0] + d, center[1] - d), max(2, int(3 * s)))
+
+        card(("pets", tuple((pet.kind, pet.state) for pet in self.pets)), pets, draw_pets)
 
         burning = self.fire.burning_fraction()
-        heat = panel(914, 230, CARD_WHITE)
-        text(f"Casa ardiendo: {math.ceil(burning * 100)} %", 18, (heat.centerx, heat.y + int(21 * s)))
+        heat = panel(914, 230)
         bar = pygame.Rect(heat.x + int(18 * s), heat.y + int(40 * s), heat.width - int(36 * s), int(15 * s))
-        pygame.draw.rect(screen, (240, 232, 220), bar, border_radius=bar.height // 2)
         burnt = len(self.fire.burnt) / max(1, len(self.fire.flammable))
         # En rojo lo que arde y, a continuación, en gris lo ya perdido.
         fire_w = int(bar.width * burning)
         lost = bar.copy()
         lost.width = min(bar.width, fire_w + int(bar.width * burnt))
-        if lost.width > 0:
-            pygame.draw.rect(screen, (90, 82, 90), lost, border_radius=bar.height // 2)
-        if fire_w > 0:
-            pygame.draw.rect(screen, ACCENT_CORAL, (bar.x, bar.y, max(bar.height, fire_w), bar.height),
-                             border_radius=bar.height // 2)
-        pygame.draw.rect(screen, INK_DARK, bar, width=max(1, int(2 * s)), border_radius=bar.height // 2)
+        percent = math.ceil(burning * 100)
 
-        text("Mantén [A] en la boca de riego · [A] con cubo: lanzar o pasar · "
+        def draw_heat(surface, dx, dy) -> None:
+            draw_panel(surface, heat, CARD_WHITE, dx, dy)
+            text(surface, f"Casa ardiendo: {percent} %", 18,
+                 (heat.centerx + dx, heat.y + int(21 * s) + dy))
+            bar_r, lost_r = bar.move(dx, dy), lost.move(dx, dy)
+            pygame.draw.rect(surface, (240, 232, 220), bar_r, border_radius=bar.height // 2)
+            if lost.width > 0:
+                pygame.draw.rect(surface, (90, 82, 90), lost_r, border_radius=bar.height // 2)
+            if fire_w > 0:
+                pygame.draw.rect(surface, ACCENT_CORAL,
+                                 (bar_r.x, bar_r.y, max(bar.height, fire_w), bar.height),
+                                 border_radius=bar.height // 2)
+            pygame.draw.rect(surface, INK_DARK, bar_r, width=max(1, int(2 * s)),
+                             border_radius=bar.height // 2)
+
+        card(("heat", percent, fire_w, lost.width), heat, draw_heat)
+
+        text(screen, "Mantén [A] en la boca de riego · [A] con cubo: lanzar o pasar · "
              "[B] coger o soltar mascota", 16, pt(640, 101))
 
     def _render_banner(self, screen, s, pt, title: str, subtitle: str) -> None:
