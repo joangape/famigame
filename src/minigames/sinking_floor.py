@@ -145,6 +145,7 @@ class SinkingFloorMinigame(BaseMinigame):
         self._floor_layer: pygame.Surface | None = None
         self._floor_key: tuple | None = None
         self._carved: set[tuple[int, int]] = set()
+        self._sprites: dict[tuple, tuple[pygame.Surface, tuple[int, int]]] = {}
         super().__init__(
             info=info,
             players=players or [],
@@ -538,6 +539,27 @@ class SinkingFloorMinigame(BaseMinigame):
                          border_radius=max(2, int(6 * s)))
         screen.blit(name, tag)
 
+    def _sprite(self, key: tuple, area: pygame.Rect, draw) -> tuple[pygame.Surface, tuple[int, int]]:
+        """
+        Dibujo con transparencia, guardado por `key`. `draw(canvas, dx, dy)` lo pinta en una
+        superficie vacía como lo pintaría en pantalla, desplazado (dx, dy); `area` es donde se
+        espera que caiga (con margen) y se recorta a lo que realmente se dibujó. Devuelve la
+        superficie y su posición en pantalla.
+        """
+        entry = self._sprites.get(key)
+        if entry is None:
+            if len(self._sprites) >= 96:  # pocas combinaciones distintas: la cota es por seguridad
+                self._sprites.clear()
+            area = area.inflate(96, 96)
+            canvas = pygame.Surface(area.size, pygame.SRCALPHA)
+            draw(canvas, -area.x, -area.y)
+            bounds = canvas.get_bounding_rect()
+            sprite = canvas.subsurface(bounds).copy()
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            entry = self._sprites[key] = (sprite, (area.x + bounds.x, area.y + bounds.y))
+        return entry
+
     def _render_hud(self, screen, s, now) -> None:
         w = screen.get_width()
         walkers = list(self.walkers.values())
@@ -546,24 +568,25 @@ class SinkingFloorMinigame(BaseMinigame):
         card_w = min(int(200 * s), (w - int(48 * s) - gap * (count - 1)) // count)
         card_h = int(62 * s)
         x = (w - (card_w * count + gap * (count - 1))) // 2
+        blink = (now % 3.6) > 3.45  # lo único que usa el avatar del tiempo
         for walker in walkers:
             card = pygame.Rect(x, int(16 * s), card_w, card_h)
             x += card_w + gap
-            _draw_shadow_card(screen, card, fill=CARD_WHITE if walker.alive else DOT_CREAM,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
-                             color_hex=walker.player.color if walker.alive else "#8D99AE",
-                             shape=walker.player.shape, is_pinging=False, t=now)
+            if self.scene_cache_enabled:
+                # Tarjeta, avatar y nombre solo cambian al caer el jugador o al parpadear.
+                player = walker.player
+                key = ("card", tuple(card), s, walker.alive, player.name[:9], player.color,
+                       player.shape, blink)
+                sprite, pos = self._sprite(
+                    key, card, lambda canvas, dx, dy: self._draw_hud_card(
+                        canvas, card.move(dx, dy), walker, s, 3.5 if blink else 0.0))
+                screen.blit(sprite, pos)
+            else:
+                self._draw_hud_card(screen, card, walker, s, now)
+            if not walker.alive:
+                continue
             text_x = card.x + int(46 * s)
             text_w = card.right - text_x - int(8 * s)
-            name = self._font(int(13 * s)).render(walker.player.name[:9], True, INK_DARK)
-            screen.blit(name, (text_x, card.y + int(10 * s)),
-                        pygame.Rect(0, 0, text_w, name.get_height()))
-            if not walker.alive:
-                out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
-                screen.blit(out, (text_x, card.y + int(36 * s)))
-                continue
             # Barra de recarga del salto.
             bar = pygame.Rect(text_x, card.y + int(38 * s), text_w, max(5, int(11 * s)))
             charge = 1.0 - min(1.0, max(0.0, walker.jump_ready_at - self.elapsed) / JUMP_COOLDOWN)
@@ -573,14 +596,45 @@ class SinkingFloorMinigame(BaseMinigame):
             pygame.draw.rect(screen, hex_to_rgb(walker.player.color) if charge >= 1.0 else INK_DARK,
                              bar, max(1, int(2 * s)))
 
+    def _draw_hud_card(self, surface, card: pygame.Rect, walker: Walker, s, now) -> None:
+        _draw_shadow_card(surface, card, fill=CARD_WHITE if walker.alive else DOT_CREAM,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+        draw_cute_avatar(surface, (card.x + int(24 * s), card.centery), int(15 * s),
+                         color_hex=walker.player.color if walker.alive else "#8D99AE",
+                         shape=walker.player.shape, is_pinging=False, t=now)
+        text_x = card.x + int(46 * s)
+        text_w = card.right - text_x - int(8 * s)
+        name = self._font(int(13 * s)).render(walker.player.name[:9], True, INK_DARK)
+        surface.blit(name, (text_x, card.y + int(10 * s)),
+                     pygame.Rect(0, 0, text_w, name.get_height()))
+        if not walker.alive:
+            out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
+            surface.blit(out, (text_x, card.y + int(36 * s)))
+
+    def _draw_pill(self, surface, text: str, center: tuple[int, int], size: int, fill, s) -> pygame.Rect:
+        surf = self._font(int(size * s)).render(text, True, INK_DARK)
+        box = surf.get_rect(center=center).inflate(int(18 * s), int(12 * s))
+        _draw_shadow_card(surface, box, fill=fill, radius=int(12 * s),
+                          shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
+        surface.blit(surf, surf.get_rect(center=center))
+        return box
+
     def _render_sidebar(self, screen, s, pt) -> None:
         """Cronómetro y avisos en los márgenes, para no tapar el suelo."""
         def pill(text: str, center: tuple[int, int], size: int, fill) -> None:
-            surf = self._font(int(size * s)).render(text, True, INK_DARK)
-            box = surf.get_rect(center=center).inflate(int(18 * s), int(12 * s))
-            _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
-                              shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
-            screen.blit(surf, surf.get_rect(center=center))
+            if not self.scene_cache_enabled:
+                self._draw_pill(screen, text, center, size, fill, s)
+                return
+            # Los textos cambian rara vez (el cronómetro, una vez por segundo).
+            area = pygame.Rect(0, 0, 0, 0)
+            area.size = (int(len(text) * 24 * s) + int(48 * s), int(60 * s))
+            area.center = center
+            sprite, pos = self._sprite(
+                ("pill", text, center, size, fill, s), area,
+                lambda canvas, dx, dy: self._draw_pill(canvas, text, (center[0] + dx, center[1] + dy),
+                                                       size, fill, s))
+            screen.blit(sprite, pos)
 
         remaining = max(0, math.ceil(MATCH_DURATION - self.elapsed))
         collapsing = self.elapsed >= COLLAPSE_START

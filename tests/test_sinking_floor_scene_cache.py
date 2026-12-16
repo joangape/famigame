@@ -219,3 +219,67 @@ def test_render_without_a_display():
     plain.render(a, plain.players, 0.0)
     cached.render(b, cached.players, 0.0)
     assert pygame.image.tobytes(a, "RGB") == pygame.image.tobytes(b, "RGB")
+
+
+# ---------------------------------------------------------------- tarjetas y avisos (sprites)
+
+# Los avatares parpadean cuando t % 3.6 > 3.45: T0 queda fuera de esa ventana y BLINK dentro.
+T0 = 3.6 * 20 + 0.1
+BLINK = T0 + 3.4
+assert T0 % 3.6 < 3.45 and BLINK % 3.6 > 3.45
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_hud_blink_and_every_shape(size):
+    plain, cached = _pair(8)
+    for i, game in enumerate((plain, cached)):
+        for n, shape in enumerate(PLAYER_SHAPES * 2):
+            if n < len(game.players):
+                game.players[n].shape = shape
+                game.walkers[game.players[n].id].player = game.players[n]
+    for now in (T0, BLINK, T0, BLINK + 0.1):
+        _same(plain, cached, size, f"t={now}", now=now)
+
+
+def test_each_hud_field_in_isolation():
+    plain, cached = _pair(4)
+    size = (1280, 720)
+    _same(plain, cached, size, "base", now=T0)
+    changes = {
+        "nombre": lambda p: setattr(p, "name", "Otro nombre largo"),
+        "color": lambda p: setattr(p, "color", "#123456"),
+        "forma": lambda p: setattr(p, "shape", "star"),
+    }
+    for label, change in changes.items():
+        for game in (plain, cached):
+            change(game.walkers["p2"].player)
+        _same(plain, cached, size, label, now=T0)
+    for game in (plain, cached):  # un jugador se cae y otro se desconecta
+        game.walkers["p3"].eliminated_at, game.walkers["p3"].fell = 1.0, True
+    _same(plain, cached, size, "eliminado", now=T0)
+    for game in (plain, cached):
+        game.disconnect_player("p1")
+    _same(plain, cached, size, "desconectado", now=T0)
+    _same(plain, cached, size, "parpadeo", now=BLINK)
+
+
+def test_jump_bar_and_timer_follow_the_game():
+    plain, cached = _pair(3)
+    size = (1280, 720)
+    for elapsed in (0.0, 0.5, 1.4, 1.6, 12.3, 29.9, 30.0, 31.0, 32.4, 32.6, 45.0, 59.9, 61.0):
+        for game in (plain, cached):
+            game.elapsed = elapsed
+            game.walkers["p1"].jump_ready_at = elapsed + 1.3
+            game.walkers["p2"].jump_ready_at = elapsed + 0.4
+        _same(plain, cached, size, f"{elapsed} s")
+
+
+def test_sprite_cache_is_bounded():
+    cached = _game(True, 8)
+    screen = pygame.display.get_surface()
+    for second in range(61):
+        cached.elapsed = float(second)
+        for walker in cached.walkers.values():  # nombres nuevos cada vez: tarjetas nuevas
+            walker.player.name = f"J{second}"
+        cached.render(screen, cached.players, T0 + (second % 2) * 3.4)
+        assert len(cached._sprites) <= 96
