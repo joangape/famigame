@@ -141,6 +141,15 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   test needs a cream card or an obstacle behind it; and font sizes are clamped (`max(10, ...)`), so a key field derived
   from the scale can look removable at small scales. Search the screen widths where **only that field** changes.
 
+- A sprite of a shape drawn with **float vertices** (`draw_cute_avatar` star and drop) is not always translation
+  invariant: pygame truncates `centre + offset`, and when an offset is an almost exact integer (radius 25, 50: radius
+  x 1.12 = 28.000000000000004) the float rounding depends on the size of the centre coordinate, so the sprite pasted
+  at x=476 differs from the shape drawn there. Detect those sizes (a vertex within 1e-9 of an integer) and draw them
+  by hand. Cards whose avatar or text stick out of the card at small scales also have to be drawn by hand.
+- Update savings are not always visible: in king_of_the_hill (4 players) a cheaper `update` (-1.0 ms) made `render`
+  1 ms longer (the first blit waits for the previous flip's upload), so the total did not move. Judge update-side
+  changes by total p50/p95, not by the `update` column.
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.

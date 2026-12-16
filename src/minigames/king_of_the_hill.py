@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import math
 import random
 import threading
@@ -75,6 +76,38 @@ KING_OF_THE_HILL_INFO = MinigameInfo(
 )
 
 
+@functools.lru_cache(maxsize=512)
+def _avatar_translation_safe(shape: str, radius: int) -> bool:
+    """
+    Si el avatar se dibuja igual en un lienzo que en la pantalla, estén donde estén. Casi todo el
+    dibujo usa enteros, pero la estrella y la gota calculan los vértices con decimales y pygame los
+    trunca: si un vértice cae a una milmillonésima de un entero (el radio es múltiplo de 25 y el
+    radio por 1,12 sale 28,000000000000004), el truncado depende del error de redondeo de la suma
+    con la posición del centro, y el sprite pinta distinto que a mano. Esos tamaños se dibujan a mano.
+    """
+    r = max(10, int(radius))
+    if shape == "star":
+        points = _star_points(0.0, 0.0, r * 1.12, r * 0.56, 5)
+    elif shape == "drop":
+        points = [(0.0, -r * 1.12)]
+        for i in range(17):
+            ang = -math.pi * 0.15 + (math.pi * 1.3 * i / 16)
+            points.append((math.cos(ang) * r * 0.92, r * 0.15 + math.sin(ang) * r * 0.85))
+    else:
+        return True
+    for point in points:
+        for v in point:
+            d = v - round(v)
+            if d != 0.0 and abs(d) < 1e-9 and not (round(v) == 0 and d > 0):
+                return False
+    return True
+
+
+def _avatar_half(radius: int) -> int:
+    """Medio lado del cuadrado que contiene el avatar y el círculo blanco de detrás (radio 1,2)."""
+    return int(max(radius * 1.2, max(10, radius) * 1.25)) + 4  # la figura más ancha sobresale 1,12 radios
+
+
 @dataclass
 class Contender:
     player: Player
@@ -108,6 +141,16 @@ class KingOfTheHillMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con las capas y sprites en caché; False dibuja todo a mano en cada fotograma y es
+        # la referencia con la que las pruebas comparan píxeles
+        # (tests/test_king_of_the_hill_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._hud_cards: dict[str, tuple[tuple, pygame.Surface]] = {}
+        self._avatars: dict[tuple, tuple[pygame.Surface, int]] = {}
+        self._tags: dict[str, tuple[tuple, pygame.Surface, tuple[int, int]]] = {}
+        self._pills: dict[tuple, tuple[pygame.Surface, tuple[int, int]]] = {}
         self._rng = rng or random.Random()
         super().__init__(
             info=info,
@@ -353,8 +396,11 @@ class KingOfTheHillMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_arena(screen, s, pt)
+            if self.scene_cache_enabled:
+                self._blit_scene(screen, w, h, s, pt)
+            else:
+                _draw_neobrutalist_background(screen, w, h)
+                self._render_arena(screen, s, pt)
             inside = self.occupants()
             self._render_zone(screen, s, pt, inside)
             if self.warning:
@@ -365,6 +411,23 @@ class KingOfTheHillMinigame(BaseMinigame):
                     self._render_crown(screen, c, s, pt)
             self._render_hud(screen, s, now)
             self._render_sidebar(screen, s, pt)
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, s: float, pt) -> None:
+        """
+        El fondo (727 círculos) y la arena (tarjeta y 11 líneas) son lo primero que se dibuja y no
+        cambian en toda la partida: se dibujan una vez en una capa y se copian de una vez. Solo la
+        rehace un cambio de tamaño. Todo lo demás (zona, jugadores, marcador) va encima, en el
+        mismo orden que antes.
+        """
+        key = (w, h)
+        if self._scene is None or self._scene_key != key:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            _draw_neobrutalist_background(scene, w, h)
+            self._render_arena(scene, s, pt)
+            self._scene, self._scene_key = scene, key
+        screen.blit(self._scene, (0, 0))
 
     def _render_arena(self, screen, s, pt) -> None:
         left, top = pt(*ARENA.topleft)
@@ -426,10 +489,17 @@ class KingOfTheHillMinigame(BaseMinigame):
                          cy - dy * size * 1.4 + dx * side * size * 0.7)
                 end = (start[0] - dx * size, start[1] - dy * size)
                 pygame.draw.line(screen, INK_DARK, start, end, max(2, int(4 * s)))
-        pygame.draw.circle(screen, CARD_WHITE, (cx, cy), int(size * 1.2))
-        draw_cute_avatar(screen, (cx, cy), size, color_hex=player.color,
-                         shape=player.shape, is_pinging=False, t=now)
+        if self.scene_cache_enabled and _avatar_translation_safe(player.shape, size):
+            sprite, half = self._avatar_sprite(player.color, player.shape, size, now)
+            if screen.get_rect().contains(pygame.Rect(cx - half, cy - half, 2 * half, 2 * half)):
+                screen.blit(sprite, (cx - half, cy - half))
+            else:
+                self._draw_avatar(screen, (cx, cy), size, player, now)
+        else:
+            self._draw_avatar(screen, (cx, cy), size, player, now)
 
+        if self.scene_cache_enabled and self._blit_tag(screen, c, cx, cy, size, s, pt):
+            return
         name = self._font(int(12 * s)).render(player.name[:10], True, INK_DARK)
         tag = name.get_rect(midtop=(cx, cy + int(size * 1.3)))
         if tag.bottom > pt(0, ARENA.bottom)[1]:  # pegado al borde de abajo, el nombre va encima
@@ -437,6 +507,64 @@ class KingOfTheHillMinigame(BaseMinigame):
         pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(8 * s), int(2 * s)),
                          border_radius=max(2, int(6 * s)))
         screen.blit(name, tag)
+
+    @staticmethod
+    def _draw_avatar(surface: pygame.Surface, center: tuple[int, int], size: int, player: Player,
+                     now: float) -> None:
+        """El círculo blanco de detrás y el avatar."""
+        pygame.draw.circle(surface, CARD_WHITE, center, int(size * 1.2))
+        draw_cute_avatar(surface, center, size, color_hex=player.color,
+                         shape=player.shape, is_pinging=False, t=now)
+
+    def _avatar_sprite(self, color_hex: str, shape: str, size: int, now: float) -> tuple[pygame.Surface, int]:
+        """
+        El avatar con su círculo blanco como sprite cuadrado (de lado 2 * half, centrado en el
+        jugador). Solo cambia con el color, la forma, el tamaño y el parpadeo (la única parte que
+        depende del tiempo). El margen se calcula a mano: get_bounding_rect cuesta ~10 ms por
+        sprite en la Pi.
+        """
+        blinking = (now % 3.6) > 3.45
+        key = (color_hex, shape, size, blinking)
+        cached = self._avatars.get(key)
+        if cached is None:
+            if len(self._avatars) >= 64:
+                self._avatars.clear()
+            half = _avatar_half(size)
+            sprite = pygame.Surface((2 * half, 2 * half), pygame.SRCALPHA)
+            # El mismo dibujo que a mano, sobre un lienzo transparente.
+            pygame.draw.circle(sprite, CARD_WHITE, (half, half), int(size * 1.2))
+            draw_cute_avatar(sprite, (half, half), size, color_hex=color_hex, shape=shape,
+                             is_pinging=False, t=3.5 if blinking else 0.0)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            cached = self._avatars[key] = (sprite, half)
+        return cached
+
+    def _blit_tag(self, screen: pygame.Surface, c: Contender, cx: int, cy: int, size: int, s, pt) -> bool:
+        """La placa del nombre como sprite (solo cambia con el nombre y el tamaño). False si no cabe."""
+        font_size = int(12 * s)
+        pad_x, pad_y, radius = int(8 * s), int(2 * s), max(2, int(6 * s))
+        key = (c.player.name[:10], max(10, font_size), pad_x, pad_y, radius)
+        memo = self._tags.get(c.player.id)
+        if memo is None or memo[0] != key:
+            name = self._font(font_size).render(c.player.name[:10], True, INK_DARK)
+            text = name.get_rect()
+            outer = text.inflate(pad_x, pad_y)
+            sprite = pygame.Surface(outer.size, pygame.SRCALPHA)
+            pygame.draw.rect(sprite, CARD_WHITE, (0, 0, outer.w, outer.h), border_radius=radius)
+            sprite.blit(name, (text.x - outer.x, text.y - outer.y))
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            memo = self._tags[c.player.id] = (key, sprite, text.size)
+        tag = pygame.Rect((0, 0), memo[2])
+        tag.midtop = (cx, cy + int(size * 1.3))
+        if tag.bottom > pt(0, ARENA.bottom)[1]:
+            tag.bottom = cy - int(size * 1.3)
+        outer = tag.inflate(pad_x, pad_y)
+        if not screen.get_rect().contains(outer):
+            return False
+        screen.blit(memo[1], outer.topleft)
+        return True
 
     def _render_crown(self, screen, c: Contender, s, pt) -> None:
         center = pt(c.x, c.y - PLAYER_RADIUS * 1.6)
@@ -456,22 +584,11 @@ class KingOfTheHillMinigame(BaseMinigame):
         for c in contenders:
             card = pygame.Rect(x, int(14 * s), card_w, card_h)
             x += card_w + gap
-            _draw_shadow_card(screen, card, fill=CARD_WHITE if c.connected else DOT_CREAM,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.y + int(26 * s)), int(15 * s),
-                             color_hex=c.player.color if c.connected else "#8D99AE",
-                             shape=c.player.shape, is_pinging=False, t=now)
-            text_x = card.x + int(46 * s)
-            text_w = card.right - text_x - int(8 * s)
-            name = self._font(int(13 * s)).render(c.player.name[:9], True, INK_DARK)
-            screen.blit(name, (text_x, card.y + int(8 * s)),
-                        pygame.Rect(0, 0, text_w, name.get_height()))
-            if c.connected:
-                value = self._font(int(20 * s)).render(str(c.points), True, INK_DARK)
+            sprite = self._hud_card_sprite(screen, c, card, s, now) if self.scene_cache_enabled else None
+            if sprite is not None:
+                screen.blit(sprite, card.topleft)
             else:
-                value = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
-            screen.blit(value, (text_x, card.y + int(28 * s)))
+                self._draw_hud_card(screen, c, card, s, now)
             bar = pygame.Rect(card.x + int(9 * s), card.y + int(52 * s),
                               card.width - int(18 * s), max(5, int(11 * s)))
             fill = bar.copy()
@@ -480,12 +597,102 @@ class KingOfTheHillMinigame(BaseMinigame):
             pygame.draw.rect(screen, c.player.color if c.connected else "#8D99AE", fill)
             pygame.draw.rect(screen, INK_DARK, bar, max(1, int(2 * s)))
 
+    def _draw_hud_card(self, surface: pygame.Surface, c: Contender, card: pygame.Rect, s, now) -> list[pygame.Rect]:
+        """
+        La tarjeta del jugador sin la barra: marco, avatar, nombre y puntos. Devuelve lo que ocupan
+        el avatar y los dos textos (el avatar y el valor pueden salirse de la tarjeta si es muy pequeña).
+        """
+        _draw_shadow_card(surface, card, fill=CARD_WHITE if c.connected else DOT_CREAM,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+        center = (card.x + int(24 * s), card.y + int(26 * s))
+        draw_cute_avatar(surface, center, int(15 * s),
+                         color_hex=c.player.color if c.connected else "#8D99AE",
+                         shape=c.player.shape, is_pinging=False, t=now)
+        half = _avatar_half(int(15 * s))
+        text_x = card.x + int(46 * s)
+        text_w = card.right - text_x - int(8 * s)
+        name = self._font(int(13 * s)).render(c.player.name[:9], True, INK_DARK)
+        name_pos = (text_x, card.y + int(8 * s))
+        surface.blit(name, name_pos, pygame.Rect(0, 0, text_w, name.get_height()))
+        if c.connected:
+            value = self._font(int(20 * s)).render(str(c.points), True, INK_DARK)
+        else:
+            value = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
+        value_pos = (text_x, card.y + int(28 * s))
+        surface.blit(value, value_pos)
+        return [pygame.Rect(center[0] - half, center[1] - half, 2 * half, 2 * half),
+                pygame.Rect(name_pos, (min(text_w, name.get_width()), name.get_height())),
+                pygame.Rect(value_pos, value.get_size())]
+
+    def _hud_card_sprite(self, screen: pygame.Surface, c: Contender, card: pygame.Rect, s,
+                         now) -> pygame.Surface | None:
+        """
+        La tarjeta (sin la barra, que cambia en cada fotograma) como sprite. Solo cambia con los
+        puntos (una vez por punto), el parpadeo del avatar (la única parte que depende del tiempo),
+        quién sigue conectado y el tamaño; se guarda la última de cada jugador, que ya acota la
+        caché. Se pega solo si cabe entera en la pantalla (pygame recorta distinto lo que se sale) y
+        si todo lo que se dibuja cabe en el lienzo (en tarjetas muy pequeñas el avatar y el valor
+        se salen de la tarjeta), y si el avatar se dibuja igual en cualquier posición.
+        """
+        shadow = max(2, int(3 * s))
+        size = (card.w + shadow, card.h + shadow)
+        if not _avatar_translation_safe(c.player.shape, int(15 * s)):
+            return None
+        if not screen.get_rect().contains(pygame.Rect(card.topleft, size)):
+            return None
+        blinking = (now % 3.6) > 3.45
+        key = (s, card.size, c.connected, c.player.color, c.player.shape, c.player.name,
+               c.points, blinking)
+        memo = self._hud_cards.get(c.player.id)
+        if memo is None or memo[0] != key:
+            sprite = pygame.Surface(size, pygame.SRCALPHA)
+            drawn = self._draw_hud_card(sprite, c, pygame.Rect((0, 0), card.size), s, 3.5 if blinking else 0.0)
+            canvas = sprite.get_rect()
+            if all(canvas.contains(rect) for rect in drawn):
+                if pygame.display.get_surface() is not None:
+                    sprite = sprite.convert_alpha()
+            else:
+                sprite = None
+            memo = self._hud_cards[c.player.id] = (key, sprite)
+        return memo[1]
+
     def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill) -> None:
+        if self.scene_cache_enabled:
+            sprite, offset = self._pill_sprite(text, size, s, fill)
+            topleft = (center[0] + offset[0], center[1] + offset[1])
+            if screen.get_rect().contains(pygame.Rect(topleft, sprite.get_size())):
+                screen.blit(sprite, topleft)
+                return
         surf = self._font(size).render(text, True, INK_DARK)
         box = surf.get_rect(center=center).inflate(int(18 * s), int(12 * s))
         _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
                           shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
         screen.blit(surf, surf.get_rect(center=center))
+
+    def _pill_sprite(self, text: str, size: int, s, fill) -> tuple[pygame.Surface, tuple[int, int]]:
+        """
+        El cartel (sombra, tarjeta y texto) como sprite, y dónde cae su esquina respecto al centro.
+        Solo cambia con el texto (el cronómetro, una vez por segundo), el tamaño y el color. Los
+        puntos de la tarjeta no dependen de dónde esté el centro, así que sirve en cualquier sitio.
+        """
+        key = (text, size, s, fill)
+        cached = self._pills.get(key)
+        if cached is None:
+            if len(self._pills) >= 128:
+                self._pills.clear()
+            surf = self._font(size).render(text, True, INK_DARK)
+            text_rect = surf.get_rect(center=(0, 0))
+            box = text_rect.inflate(int(18 * s), int(12 * s))
+            shadow = max(2, int(3 * s))
+            sprite = pygame.Surface((box.w + shadow, box.h + shadow), pygame.SRCALPHA)
+            _draw_shadow_card(sprite, pygame.Rect(0, 0, box.w, box.h), fill=fill, radius=int(12 * s),
+                              shadow_offset=shadow, border_width=max(2, int(3 * s)))
+            sprite.blit(surf, (text_rect.x - box.x, text_rect.y - box.y))
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            cached = self._pills[key] = (sprite, box.topleft)
+        return cached
 
     def _render_sidebar(self, screen, s, pt) -> None:
         """Cronómetro, meta y botón en los márgenes, para no tapar la arena."""
