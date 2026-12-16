@@ -231,6 +231,11 @@ class LobbyRenderer:
         self._fonts: dict[tuple[int, bool], pygame.font.Font] = {}
         self._background: pygame.Surface | None = None
         self._background_key: tuple[int, int, float] | None = None
+        # Escena estática del lobby ya dibujada (ver _get_scene). Se puede apagar para
+        # comparar píxel a píxel con el dibujado completo (tests/test_lobby_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene_cache: dict[tuple, pygame.Surface] = {}
+        self._scene: pygame.Surface | None = None
         self.menu_options = ["INICIAR PARTIDA", "SONIDO: SÍ"]
         self.selected_menu_index: int = 0
         self.is_launching: bool = False
@@ -438,7 +443,9 @@ class LobbyRenderer:
         players: list[Player],
         now: float,
         scale: float = 1.0,
+        static_only: bool = False,
     ) -> None:
+        """static_only: no dibuja lo que cambia en cada fotograma (ver _get_scene)."""
         hdr_h = int(64 * scale)
         hdr_rect = pygame.Rect(rect.x, rect.y, rect.width, hdr_h)
         _draw_shadow_card(
@@ -464,15 +471,7 @@ class LobbyRenderer:
         cnt_surf = self._font(int(20 * scale), bold=True).render(f"{len(players)}", True, CARD_WHITE)
         screen.blit(cnt_surf, cnt_surf.get_rect(center=badge_rect.center))
 
-        menu_bar_h = int(86 * scale)
-        menu_rect = pygame.Rect(rect.x, rect.bottom - menu_bar_h, rect.width, menu_bar_h)
-        body_top = hdr_rect.bottom + int(14 * scale)
-        body_rect = pygame.Rect(
-            rect.x,
-            body_top,
-            rect.width,
-            menu_rect.top - int(14 * scale) - body_top,
-        )
+        menu_rect, body_rect = self._right_layout(rect, scale)
 
         if not players:
             _draw_shadow_card(
@@ -483,16 +482,8 @@ class LobbyRenderer:
                 shadow_offset=int(6 * scale),
                 border_width=max(2, int(4 * scale)),
             )
-            bob = int(math.sin(now * 3.5) * 8 * scale)
-            draw_cute_avatar(
-                screen,
-                (body_rect.centerx, body_rect.centery - int(32 * scale) + bob),
-                int(48 * scale),
-                "#38BDF8",
-                "star",
-                is_pinging=False,
-                t=now,
-            )
+            if not static_only:
+                self._draw_waiting_avatar(screen, body_rect, now, scale)
             msg = self._font(int(20 * scale), bold=True).render(
                 "Esperando jugadores... ¡Escanea el QR con tu móvil!", True, INK_DARK
             )
@@ -631,7 +622,96 @@ class LobbyRenderer:
                     pygame.draw.rect(screen, INK_DARK, bub_rect, width=max(1, int(2 * scale)), border_radius=bub_r)
                     screen.blit(bub_txt, bub_txt.get_rect(center=bub_rect.center))
 
-        self._draw_menu_bar(screen, menu_rect, players, now, scale=scale)
+        self._draw_menu_bar(screen, menu_rect, players, now, scale=scale, static_only=static_only)
+
+    @staticmethod
+    def _right_layout(rect: pygame.Rect, scale: float) -> tuple[pygame.Rect, pygame.Rect]:
+        """Barra de menú y zona de jugadores del panel derecho."""
+        hdr_bottom = rect.y + int(64 * scale)
+        menu_bar_h = int(86 * scale)
+        menu_rect = pygame.Rect(rect.x, rect.bottom - menu_bar_h, rect.width, menu_bar_h)
+        body_top = hdr_bottom + int(14 * scale)
+        body_rect = pygame.Rect(
+            rect.x,
+            body_top,
+            rect.width,
+            menu_rect.top - int(14 * scale) - body_top,
+        )
+        return menu_rect, body_rect
+
+    def _draw_waiting_avatar(
+        self, screen: pygame.Surface, body_rect: pygame.Rect, now: float, scale: float
+    ) -> None:
+        bob = int(math.sin(now * 3.5) * 8 * scale)
+        draw_cute_avatar(
+            screen,
+            (body_rect.centerx, body_rect.centery - int(32 * scale) + bob),
+            int(48 * scale),
+            "#38BDF8",
+            "star",
+            is_pinging=False,
+            t=now,
+        )
+
+    def _menu_buttons(
+        self, rect: pygame.Rect, scale: float
+    ) -> list[tuple[str, pygame.Rect]]:
+        btn_y = rect.y + int(12 * scale)
+        btn_h = int(36 * scale)
+        options = [
+            "INICIAR PARTIDA",
+            f"SONIDO: {'SÍ' if self.sound_enabled else 'NO'}",
+        ]
+        btn_widths = [int(190 * scale), int(160 * scale)]
+        gap = int(16 * scale)
+        total_w = sum(btn_widths) + gap * (len(options) - 1)
+        cur_x = rect.centerx - total_w // 2
+        buttons = []
+        for label, bw in zip(options, btn_widths):
+            buttons.append((label, pygame.Rect(cur_x, btn_y, bw, btn_h)))
+            cur_x += bw + gap
+        return buttons
+
+    def _draw_selected_button(
+        self,
+        screen: pygame.Surface,
+        btn_box: pygame.Rect,
+        label: str,
+        now: float,
+        scale: float,
+    ) -> None:
+        """Botón seleccionado: late en cada fotograma, por eso no entra en la caché."""
+        pulse = math.sin(now * 6.0) * 1.5 * scale
+        inflated_box = btn_box.inflate(int(pulse * 2), int(pulse * 2))
+        _draw_shadow_card(
+            screen,
+            inflated_box,
+            fill=ACCENT_YELLOW,
+            radius=int(12 * scale),
+            shadow_offset=int(3 * scale),
+            border_width=max(2, int(3 * scale)),
+        )
+        txt_surf = self._font(int(15 * scale), bold=True).render(label, True, INK_DARK)
+        txt_rect = txt_surf.get_rect(center=inflated_box.center)
+        screen.blit(txt_surf, txt_rect)
+
+        # Crisp vector selection arrows on left and right
+        arrow_w = int(6 * scale)
+        arrow_h = int(7 * scale)
+        offset_arrow = int(12 * scale)
+        left_pts = [
+            (txt_rect.left - offset_arrow, txt_rect.centery),
+            (txt_rect.left - offset_arrow + arrow_w, txt_rect.centery - arrow_h),
+            (txt_rect.left - offset_arrow + arrow_w, txt_rect.centery + arrow_h),
+        ]
+        pygame.draw.polygon(screen, INK_DARK, left_pts)
+
+        right_pts = [
+            (txt_rect.right + offset_arrow, txt_rect.centery),
+            (txt_rect.right + offset_arrow - arrow_w, txt_rect.centery - arrow_h),
+            (txt_rect.right + offset_arrow - arrow_w, txt_rect.centery + arrow_h),
+        ]
+        pygame.draw.polygon(screen, INK_DARK, right_pts)
 
     def _draw_menu_bar(
         self,
@@ -640,6 +720,7 @@ class LobbyRenderer:
         players: list[Player],
         now: float,
         scale: float = 1.0,
+        static_only: bool = False,
     ) -> None:
         _draw_shadow_card(
             screen,
@@ -650,56 +731,10 @@ class LobbyRenderer:
             border_width=max(2, int(3 * scale)),
         )
 
-        btn_y = rect.y + int(12 * scale)
-        btn_h = int(36 * scale)
-        options = [
-            "INICIAR PARTIDA",
-            f"SONIDO: {'SÍ' if self.sound_enabled else 'NO'}",
-        ]
-
-        btn_widths = [int(190 * scale), int(160 * scale)]
-        gap = int(16 * scale)
-        total_w = sum(btn_widths) + gap * (len(options) - 1)
-        cur_x = rect.centerx - total_w // 2
-
-        for idx, opt_label in enumerate(options):
-            bw = btn_widths[idx]
-            btn_box = pygame.Rect(cur_x, btn_y, bw, btn_h)
-            cur_x += bw + gap
-
-            is_selected = (idx == self.selected_menu_index)
-            if is_selected:
-                pulse = math.sin(now * 6.0) * 1.5 * scale
-                inflated_box = btn_box.inflate(int(pulse * 2), int(pulse * 2))
-                _draw_shadow_card(
-                    screen,
-                    inflated_box,
-                    fill=ACCENT_YELLOW,
-                    radius=int(12 * scale),
-                    shadow_offset=int(3 * scale),
-                    border_width=max(2, int(3 * scale)),
-                )
-                txt_surf = self._font(int(15 * scale), bold=True).render(opt_label, True, INK_DARK)
-                txt_rect = txt_surf.get_rect(center=inflated_box.center)
-                screen.blit(txt_surf, txt_rect)
-
-                # Crisp vector selection arrows on left and right
-                arrow_w = int(6 * scale)
-                arrow_h = int(7 * scale)
-                offset_arrow = int(12 * scale)
-                left_pts = [
-                    (txt_rect.left - offset_arrow, txt_rect.centery),
-                    (txt_rect.left - offset_arrow + arrow_w, txt_rect.centery - arrow_h),
-                    (txt_rect.left - offset_arrow + arrow_w, txt_rect.centery + arrow_h),
-                ]
-                pygame.draw.polygon(screen, INK_DARK, left_pts)
-
-                right_pts = [
-                    (txt_rect.right + offset_arrow, txt_rect.centery),
-                    (txt_rect.right + offset_arrow - arrow_w, txt_rect.centery - arrow_h),
-                    (txt_rect.right + offset_arrow - arrow_w, txt_rect.centery + arrow_h),
-                ]
-                pygame.draw.polygon(screen, INK_DARK, right_pts)
+        for idx, (opt_label, btn_box) in enumerate(self._menu_buttons(rect, scale)):
+            if idx == self.selected_menu_index:
+                if not static_only:
+                    self._draw_selected_button(screen, btn_box, opt_label, now, scale)
             else:
                 _draw_shadow_card(
                     screen,
@@ -843,6 +878,69 @@ class LobbyRenderer:
         content_cy = card_rect.y + banner_h + (card_h - banner_h) // 2
         screen.blit(msg_surf, msg_surf.get_rect(center=(card_rect.centerx, content_cy)))
 
+    @staticmethod
+    def _is_steady(players: list[Player], now: float) -> bool:
+        """Nadie entra ni saluda: esas animaciones mueven y escalan las tarjetas."""
+        for p in players:
+            if max(0.0, now - p.connected_at) < 0.5:
+                return False
+            if 0.0 <= now - p.last_ping_at < 1.2:
+                return False
+        return True
+
+    def _get_scene(
+        self,
+        w: int,
+        h: int,
+        scale: float,
+        players: list[Player],
+        now: float,
+        left_rect: pygame.Rect,
+        right_rect: pygame.Rect,
+    ) -> pygame.Surface:
+        """
+        Escena estática del lobby (fondo, paneles, tarjetas, botón no seleccionado) ya dibujada.
+
+        En reposo solo cambian dos cosas en cada fotograma: el botón seleccionado, que late,
+        y el avatar que bota mientras no hay jugadores (_draw_dynamic_parts). Dibujar el resto
+        cuesta ~32 ms por fotograma en la Raspberry Pi 3B+ y copiarlo ya hecho, ~4 ms.
+        La clave recoge todo lo que cambia el dibujo; los avatares solo cambian al parpadear.
+        """
+        roster = tuple((p.id, p.number, p.name, p.color, p.shape, p.is_capitan) for p in players)
+        blinking = bool(players) and (now % 3.6) > 3.45
+        key = (
+            w, h, scale, self.url, self.network, self.sound_enabled,
+            self.selected_menu_index, blinking, roster,
+        )
+        scene = self._scene_cache.get(key)
+        if scene is None:
+            if len(self._scene_cache) >= 3:  # reposo con y sin parpadeo, y un cambio en curso
+                self._scene_cache.clear()
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            self._draw_background(scene, w, h, scale=scale)
+            self._draw_left_panel(scene, left_rect, now, scale=scale)
+            self._draw_right_panel(scene, right_rect, players, now, scale=scale, static_only=True)
+            self._scene_cache[key] = scene
+        self._scene = scene
+        return scene
+
+    def _draw_dynamic_parts(
+        self,
+        screen: pygame.Surface,
+        right_rect: pygame.Rect,
+        players: list[Player],
+        now: float,
+        scale: float,
+    ) -> None:
+        menu_rect, body_rect = self._right_layout(right_rect, scale)
+        if not players:
+            self._draw_waiting_avatar(screen, body_rect, now, scale)
+        for idx, (label, box) in enumerate(self._menu_buttons(menu_rect, scale)):
+            if idx == self.selected_menu_index:
+                self._draw_selected_button(screen, box, label, now, scale)
+
     def render(
         self, screen: pygame.Surface, players: list[Player], now: float | None = None
     ) -> None:
@@ -850,7 +948,6 @@ class LobbyRenderer:
         self._cached_players = players
         w, h = screen.get_size()
         scale = get_scale_factor(w, h)
-        self._draw_background(screen, w, h, scale=scale)
 
         pad = int(26 * scale)
         gap = int(24 * scale)
@@ -860,8 +957,13 @@ class LobbyRenderer:
             left_rect.right + gap, pad, w - left_rect.right - gap - pad, h - pad * 2
         )
 
-        self._draw_left_panel(screen, left_rect, t, scale=scale)
-        self._draw_right_panel(screen, right_rect, players, t, scale=scale)
+        if self.scene_cache_enabled and self._is_steady(players, t):
+            screen.blit(self._get_scene(w, h, scale, players, t, left_rect, right_rect), (0, 0))
+            self._draw_dynamic_parts(screen, right_rect, players, t, scale)
+        else:
+            self._draw_background(screen, w, h, scale=scale)
+            self._draw_left_panel(screen, left_rect, t, scale=scale)
+            self._draw_right_panel(screen, right_rect, players, t, scale=scale)
         if self.is_launching:
             self._draw_launch_overlay(screen, w, h, t, scale=scale)
 

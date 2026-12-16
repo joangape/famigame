@@ -25,7 +25,7 @@ Reparto por fotograma a 720p (~50 ms): `display.flip` ~13 ms, `draw.rect` ~11 ms
 ## Resultados por objetivo (Pi 3B+, 1280×720, 4 jugadores, `bench.py` por defecto)
 | Objetivo | Fecha | FPS antes → después | total p95 ms antes → después | Cambios | Pendiente de decidir |
 |---|---|---|---|---|---|
-| lobby | 2026-12-16 | 22,1 (300 fotogramas) | 46,3 | Fondo en caché (antes de esta tabla) | — |
+| lobby | 2026-12-16 | 22,6 → 47,0 (4 jugadores); 26,0 → 46,3 (0), 19,9 → 44,9 (8), 17,9 → 46,7 (12) | 46,2 → 22,4 | Escena estática en caché (fondo, paneles, tarjetas, botón no seleccionado); solo se redibuja el botón que late. Imagen idéntica al píxel (36 pruebas de equivalencia) | Pantalla persistente sin copia completa (→ 60 FPS, toca `screen_manager.py`); resolución interna menor |
 | game:sumo | 2026-12-16 | 21,7 (300 fotogramas) | 49,7 | — | — |
 
 ## Qué se sabe de la causa

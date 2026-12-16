@@ -63,6 +63,24 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   its key changes (size, players and their order, round state).
 - Watch out: anything that animates (pulsing, blinking, highlighted card) must stay out of
   the layer, or the layer must be keyed by the animation frame.
+- Measured on the lobby (Pi 3B+, 2026-12-16): 55 `draw.rect` + 21 `blit` + 19 text renders
+  (32 ms) became **one** full-screen blit of the cached scene plus the pulsing button
+  (9 ms): 22.6 → 47.0 FPS. The cached full-screen copy costs ~7 ms on the Pi in the real
+  KMS display path (4.4 ms in the isolated micro-benchmark), so a full-screen layer
+  has a floor: `flip` (~12 ms) + ~7 ms ≈ 47 FPS.
+- Keep the static/dynamic split exact: draw the dynamic part **after** the layer and
+  check it does not overlap items that the original drew later (pixel compare catches it).
+- Make the cache switchable (`scene_cache_enabled`) and test **cached vs uncached for
+  identical pixels** over many states (sizes, player counts, times, state changes), then
+  **mutation-test the key**: remove each field from it and check the tests fail.
+  Equivalent mutants (a field derived from another, or never drawn) are fine; anything else
+  that survives is a gap in the tests (here: resolution changes, sound label with the other
+  button selected, blink times that never hit the blink window).
+- Fall back to the original drawing while something animates (join, ping): no regression.
+- Next step beyond this layer (needs a decision): `screen` keeps its pixels between frames,
+  so repainting only the dynamic rectangle would remove the full-screen copy. It changes
+  the contract between renderers (invalidate when another screen draws, on fullscreen
+  toggle, on `set_mode`).
 
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
