@@ -93,6 +93,17 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   the contract between renderers (invalidate when another screen draws, on fullscreen
   toggle, on `set_mode`).
 
+- Games with a grid (sinking floor, 144 tiles = 288 rounded rects, ~25 ms on the Pi): keep a
+  layer with **all tiles in their normal state**, copy it each frame and redraw only the
+  tiles that differ. Tiles that left for good are carved out of the layer once (blit the
+  tile's rectangle from a layer with only background and frame); tiles that move outside
+  their normal pixels (shaking, shrinking) are restored from that layer before drawing.
+  Sinking floor went from 14.1 to 31.5 FPS (render 56 -> 18 ms).
+- HUD cards and pills as `SRCALPHA` sprites cropped with `get_bounding_rect()`: -2.9 ms
+  for 4 cards and 3 pills, pixel-identical. The same trick for **moving** entities (avatar
+  + shadow + name tag keyed by size) was slower: every new size (jump, fall) builds a
+  sprite, and a few primitive calls per entity are cheaper than an alpha blit plus misses.
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.
