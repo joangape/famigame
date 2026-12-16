@@ -154,6 +154,11 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   1 ms longer (the first blit waits for the previous flip's upload), so the total did not move. Judge update-side
   changes by total p50/p95, not by the `update` column.
 
+- A thin outline is not translation invariant (fishing docks): `draw.rect` with `width=2` and `border_radius` on a 3 px high rect
+  paints a huge dark rectangle whose extent depends on the position, so a sprite drawn at the origin differs from the screen. Only
+  sprite shapes whose height is larger than twice the outline width. A fish drawn by hand (6 primitives, 0.2 ms) as a sprite saved only
+  0.3 ms for 17 fish: alpha blits of mostly transparent canvases cost about as much as the primitives.
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.

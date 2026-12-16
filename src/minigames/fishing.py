@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import math
 import random
 import threading
@@ -16,6 +17,7 @@ from src.host_ui import (
     DOT_CREAM,
     INK_DARK,
     _draw_shadow_card,
+    _star_points,
     draw_cute_avatar,
 )
 from src.minigames.base import BaseMinigame
@@ -66,6 +68,38 @@ SMALL = "small"
 MEDIUM = "medium"
 BIG = "big"
 BOOT = "boot"
+
+
+@functools.lru_cache(maxsize=512)
+def _avatar_translation_safe(shape: str, radius: int) -> bool:
+    """
+    Si el avatar se dibuja igual en un lienzo que en la pantalla, estén donde estén. Casi todo el
+    dibujo usa enteros, pero la estrella y la gota calculan los vértices con decimales y pygame los
+    trunca: si un vértice cae a una milmillonésima de un entero (el radio es múltiplo de 25 y el
+    radio por 1,12 sale 28,000000000000004), el truncado depende del error de redondeo de la suma
+    con la posición del centro, y el sprite pinta distinto que a mano. Esos tamaños se dibujan a mano.
+    """
+    r = max(10, int(radius))
+    if shape == "star":
+        points = _star_points(0.0, 0.0, r * 1.12, r * 0.56, 5)
+    elif shape == "drop":
+        points = [(0.0, -r * 1.12)]
+        for i in range(17):
+            ang = -math.pi * 0.15 + (math.pi * 1.3 * i / 16)
+            points.append((math.cos(ang) * r * 0.92, r * 0.15 + math.sin(ang) * r * 0.85))
+    else:
+        return True
+    for point in points:
+        for v in point:
+            d = v - round(v)
+            if d != 0.0 and abs(d) < 1e-9 and not (round(v) == 0 and d > 0):
+                return False
+    return True
+
+
+def _avatar_half(radius: int) -> int:
+    """Medio lado del cuadrado que contiene el avatar (la figura más ancha sobresale 1,12 radios)."""
+    return int(max(10, radius) * 1.25) + 4
 
 
 @dataclass(frozen=True)
@@ -182,6 +216,16 @@ class FishingMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa y los sprites en caché; False dibuja todo a mano en cada fotograma y es
+        # la referencia con la que las pruebas comparan píxeles (tests/test_fishing_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._scene_boxes: list[pygame.Rect] = []
+        self._texts: dict[tuple, pygame.Surface] = {}
+        self._cards: dict[tuple, tuple[pygame.Surface, tuple[int, int]]] = {}
+        self._docks: dict[tuple, pygame.Surface] = {}
+        self._avatars: dict[tuple, pygame.Surface] = {}
         self._rng = rng if rng is not None else random.Random()
         super().__init__(
             info=info,
@@ -536,32 +580,44 @@ class FishingMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_header(screen, s, pt)
+            if not (self.scene_cache_enabled and self._blit_scene(screen, w, h, s, pt)):
+                _draw_neobrutalist_background(screen, w, h)
+                self._render_timer(screen, s, pt)
+                self._render_legend(screen, s, pt)
+                self._render_water(screen, s, pt)
             self._render_pond(screen, s, pt)
             for angler in self.anglers.values():
                 self._render_angler(screen, angler, s, pt, now)
             for angler in self.anglers.values():
                 self._render_card(screen, angler, s, pt, now)
 
-    def _render_header(self, screen, s, pt) -> None:
-        left = max(0, math.ceil(DURATION - self.elapsed - 1e-9))
+    def _time_left(self) -> int:
+        return max(0, math.ceil(DURATION - self.elapsed - 1e-9))
+
+    def _render_timer(self, screen, s, pt) -> None:
+        left = self._time_left()
         self._pill(screen, f"{left} s", pt(640, 30), 22, s,
                    ACCENT_CORAL if left <= 10 else CARD_WHITE)
-        # Leyenda: qué vale cada cosa.
+
+    def _render_legend(self, screen, s, pt, boxes: list[pygame.Rect] | None = None) -> None:
+        """Leyenda: qué vale cada cosa. Con `boxes`, anota lo que ocupa cada elemento."""
         x = 44.0
         for kind, step in ((SMALL, 100), (MEDIUM, 120), (BIG, 150), (BOOT, 100)):
             species = SPECIES[kind]
             reach = species.size * 0.75
             self._draw_fish(screen, kind, pt(x, 30), reach * s, 1, s)
             self._pill(screen, f"+{species.points}" if species.points else "0",
-                       pt(x + reach + 26, 30), 15, s, CARD_WHITE)
+                       pt(x + reach + 26, 30), 15, s, CARD_WHITE, boxes)
+            if boxes is not None:
+                half = int(reach * s * 1.4) + max(1, int(2 * s)) + 3
+                boxes.append(pygame.Rect(0, 0, 2 * half, 2 * half).move(
+                    pt(x, 30)[0] - half, pt(x, 30)[1] - half))
             x += step
-        self._pill(screen, "[A] lanzar y recoger  [B] aflojar", pt(1080, 30), 15, s, CARD_WHITE)
+        self._pill(screen, "[A] lanzar y recoger  [B] aflojar", pt(1080, 30), 15, s, CARD_WHITE, boxes)
 
-    def _render_pond(self, screen, s, pt) -> None:
-        pond = pygame.Rect(pt(POND_LEFT, WATER_TOP), (int(POND_WIDTH * s),
-                                                      int((POND_BOTTOM - WATER_TOP) * s)))
+    def _render_water(self, screen, s, pt) -> None:
+        """El agua del estanque (clara y, más abajo, oscura): lo que hay bajo los peces."""
+        pond = self._pond_rect(s, pt)
         radius = int(14 * s)
         pygame.draw.rect(screen, WATER_COLOR, pond, border_radius=radius)
         deep = pond.copy()
@@ -569,6 +625,41 @@ class FishingMinigame(BaseMinigame):
         deep.height = pond.bottom - deep.top
         pygame.draw.rect(screen, WATER_DEEP_COLOR, deep,
                          border_bottom_left_radius=radius, border_bottom_right_radius=radius)
+
+    @staticmethod
+    def _pond_rect(s, pt) -> pygame.Rect:
+        return pygame.Rect(pt(POND_LEFT, WATER_TOP), (int(POND_WIDTH * s),
+                                                      int((POND_BOTTOM - WATER_TOP) * s)))
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, s: float, pt) -> bool:
+        """
+        El fondo (727 círculos), la leyenda y el agua del estanque no cambian en toda la partida:
+        se dibujan una vez en una capa y se copian de una vez. Solo la rehace un cambio de tamaño.
+        El cronómetro, que cambia cada segundo, se dibuja encima; en el original iba debajo de la
+        leyenda, así que si sus cajas se tocan (pantallas diminutas) se devuelve False y se dibuja
+        todo a mano.
+        """
+        key = (w, h)
+        if self._scene is None or self._scene_key != key:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            boxes: list[pygame.Rect] = []
+            _draw_neobrutalist_background(scene, w, h)
+            self._render_legend(scene, s, pt, boxes)
+            self._render_water(scene, s, pt)
+            self._scene, self._scene_key, self._scene_boxes = scene, key, boxes
+        timer = self._text(int(22 * s), f"{self._time_left()} s")
+        if self._pill_extent(timer, pt(640, 30), s).collidelist(self._scene_boxes) >= 0:
+            return False
+        screen.blit(self._scene, (0, 0))
+        self._render_timer(screen, s, pt)
+        return True
+
+    def _render_pond(self, screen, s, pt) -> None:
+        """Los peces (recortados al estanque) y el borde; el agua ya está dibujada debajo."""
+        pond = self._pond_rect(s, pt)
+        radius = int(14 * s)
         previous = screen.get_clip()
         screen.set_clip(pond)
         for fish in self.fish:
@@ -584,16 +675,17 @@ class FishingMinigame(BaseMinigame):
         width = angler.right - angler.left
         dock = pygame.Rect(pt(angler.left + 8, DOCK_Y),
                            (int((width - 16) * s), int((WATER_TOP - DOCK_Y) * s)))
-        pygame.draw.rect(screen, WOOD_COLOR if angler.connected else GREY, dock,
-                         border_radius=int(4 * s))
-        pygame.draw.rect(screen, INK_DARK, dock, line, border_radius=int(4 * s))
+        if not (self.scene_cache_enabled and self._blit_dock(screen, dock, angler.connected, s, line)):
+            self._draw_dock(screen, dock, angler.connected, s, line)
 
         color = angler.player.color if angler.connected else "#8D99AE"
         fisher = pt(angler.x - 30, DOCK_Y - 18)
         tip = pt(angler.x, ROD_TIP_Y)
         pygame.draw.line(screen, INK_DARK, fisher, tip, max(3, int(5 * s)))
-        draw_cute_avatar(screen, fisher, int(17 * s), color_hex=color,
-                         shape=angler.player.shape, is_pinging=False, t=now)
+        if not (self.scene_cache_enabled
+                and self._blit_avatar(screen, fisher, int(17 * s), color, angler.player.shape, now)):
+            draw_cute_avatar(screen, fisher, int(17 * s), color_hex=color,
+                             shape=angler.player.shape, is_pinging=False, t=now)
         if not angler.connected:
             return
 
@@ -628,8 +720,63 @@ class FishingMinigame(BaseMinigame):
             radius = int(22 * s * pulse)
             pygame.draw.circle(screen, ACCENT_YELLOW, center, radius)
             pygame.draw.circle(screen, INK_DARK, center, radius, line)
-            mark = self._font(int(30 * s)).render("!", True, INK_DARK)
+            mark = self._text(int(30 * s), "!")
             screen.blit(mark, mark.get_rect(center=center))
+
+    @staticmethod
+    def _draw_dock(surface: pygame.Surface, dock: pygame.Rect, connected: bool, s, line: int) -> None:
+        pygame.draw.rect(surface, WOOD_COLOR if connected else GREY, dock, border_radius=int(4 * s))
+        pygame.draw.rect(surface, INK_DARK, dock, line, border_radius=int(4 * s))
+
+    def _blit_dock(self, screen: pygame.Surface, dock: pygame.Rect, connected: bool, s, line: int) -> bool:
+        """
+        El muelle como sprite: solo cambia con el tamaño, el grosor del borde y si el jugador sigue
+        conectado (gris si no). Se pega solo si cabe entero en la pantalla (pygame recorta distinto
+        lo que se sale) y si el borde es más fino que la mitad de la altura: con un muelle de 3 px y
+        borde de 2 (escala 0,25 a 0,33) pygame pinta un rectángulo oscuro enorme que depende de dónde esté.
+        """
+        if dock.w <= 0 or dock.h <= 2 * line or not screen.get_rect().contains(dock):
+            return False
+        key = (dock.size, connected, int(4 * s), line)
+        sprite = self._docks.get(key)
+        if sprite is None:
+            if len(self._docks) >= 32:
+                self._docks.clear()
+            sprite = pygame.Surface(dock.size, pygame.SRCALPHA)
+            self._draw_dock(sprite, pygame.Rect((0, 0), dock.size), connected, s, line)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            self._docks[key] = sprite
+        screen.blit(sprite, dock.topleft)
+        return True
+
+    def _blit_avatar(self, screen: pygame.Surface, center: tuple[int, int], radius: int, color_hex: str,
+                     shape: str, now: float) -> bool:
+        """
+        Un avatar como sprite: solo cambia con el color, la forma, el tamaño y el parpadeo. Se pega
+        solo si cabe entero en la pantalla (pygame recorta distinto lo que se sale) y si se dibuja igual
+        en cualquier posición. False si no se pudo.
+        """
+        if not _avatar_translation_safe(shape, radius):
+            return False
+        half = _avatar_half(radius)
+        topleft = (center[0] - half, center[1] - half)
+        if not screen.get_rect().contains(pygame.Rect(topleft, (2 * half, 2 * half))):
+            return False
+        blinking = (now % 3.6) > 3.45
+        key = (color_hex, shape, radius, blinking)
+        sprite = self._avatars.get(key)
+        if sprite is None:
+            if len(self._avatars) >= 64:
+                self._avatars.clear()
+            sprite = pygame.Surface((2 * half, 2 * half), pygame.SRCALPHA)
+            draw_cute_avatar(sprite, (half, half), radius, color_hex=color_hex, shape=shape,
+                             is_pinging=False, t=3.5 if blinking else 0.0)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            self._avatars[key] = sprite
+        screen.blit(sprite, topleft)
+        return True
 
     def _render_card(self, screen, angler: Angler, s, pt, now) -> None:
         """Marcador del jugador sobre su muelle: nombre, puntos y qué le toca hacer."""
@@ -642,16 +789,12 @@ class FishingMinigame(BaseMinigame):
             fill = DOT_CREAM
         elif biting:
             fill = ACCENT_YELLOW if int(self.elapsed * 8) % 2 == 0 else ACCENT_CORAL
-        _draw_shadow_card(screen, card, fill=fill, radius=int(12 * s),
-                          shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
-        draw_cute_avatar(screen, (card.x + int(18 * s), card.y + int(18 * s)), int(10 * s),
-                         color_hex=angler.player.color if angler.connected else "#8D99AE",
-                         shape=angler.player.shape, is_pinging=False, t=now)
-        room = card.right - card.x - int(38 * s)
-        name = self._font(int(13 * s)).render(angler.player.name[:10], True, INK_DARK)
-        screen.blit(name, (card.x + int(32 * s), card.y + int(10 * s)),
-                    pygame.Rect(0, 0, room, name.get_height()))
-        points = self._font(int(28 * s)).render(f"{angler.points} pts", True, INK_DARK)
+        color_hex = angler.player.color if angler.connected else "#8D99AE"
+        name = angler.player.name[:10]
+        if not (self.scene_cache_enabled
+                and self._blit_card(screen, card, fill, s, color_hex, angler.player.shape, name, now)):
+            self._draw_card_base(screen, card, fill, s, color_hex, angler.player.shape, name, now)
+        points = self._text(int(28 * s), f"{angler.points} pts")
         screen.blit(points, points.get_rect(center=(card.centerx, card.y + int(45 * s))))
 
         bar = pygame.Rect(card.x + int(10 * s), card.y + int(66 * s),
@@ -678,8 +821,64 @@ class FishingMinigame(BaseMinigame):
             self._status(screen, "Mantén A" if angler.phase == AIMING else "Esperando...",
                          bar, s)
 
+    def _draw_card_base(self, surface: pygame.Surface, card: pygame.Rect, fill, s, color_hex: str,
+                        shape: str, name: str, now: float) -> pygame.Rect:
+        """
+        Lo del marcador que no cambia a cada fotograma: tarjeta con sombra, avatar y nombre. Devuelve
+        lo que ocupan (la tarjeta con su sombra, el avatar y el nombre) para calcular el lienzo.
+        """
+        shadow = max(2, int(3 * s))
+        _draw_shadow_card(surface, card, fill=fill, radius=int(12 * s),
+                          shadow_offset=shadow, border_width=max(2, int(3 * s)))
+        center = (card.x + int(18 * s), card.y + int(18 * s))
+        radius = int(10 * s)
+        draw_cute_avatar(surface, center, radius, color_hex=color_hex, shape=shape,
+                         is_pinging=False, t=now)
+        room = card.right - card.x - int(38 * s)
+        label = self._text(int(13 * s), name)
+        at = (card.x + int(32 * s), card.y + int(10 * s))
+        surface.blit(label, at, pygame.Rect(0, 0, room, label.get_height()))
+        half = _avatar_half(radius)
+        used = card.union(card.move(shadow, shadow))
+        used = used.union(pygame.Rect(center[0] - half, center[1] - half, 2 * half, 2 * half))
+        return used.union(pygame.Rect(at, (max(0, room), label.get_height())))
+
+    def _blit_card(self, screen: pygame.Surface, card: pygame.Rect, fill, s, color_hex: str, shape: str,
+                   name: str, now: float) -> bool:
+        """
+        La tarjeta, el avatar y el nombre como un solo sprite. Solo cambia con el tamaño, el color
+        de relleno, el avatar, el nombre y el parpadeo (lo único que depende del tiempo); el lienzo
+        se calcula a mano porque get_bounding_rect cuesta ~10 ms por sprite en la Pi. Se pega solo si
+        cabe entero en la pantalla (pygame recorta distinto lo que se sale) y si el avatar se dibuja
+        igual en cualquier posición. False si no se pudo.
+        """
+        if not _avatar_translation_safe(shape, int(10 * s)):
+            return False
+        blinking = (now % 3.6) > 3.45
+        key = (s, card.size, fill, color_hex, shape, name, blinking)
+        cached = self._cards.get(key)
+        if cached is None:
+            if len(self._cards) >= 128:
+                self._cards.clear()
+            here = pygame.Rect((0, 0), card.size)
+            # Se dibuja en el origen para saber cuánto ocupa y se vuelve a dibujar ya centrado.
+            used = self._draw_card_base(pygame.Surface((1, 1)), here, fill, s, color_hex, shape, name, 0.0)
+            canvas = used.inflate(8, 8)
+            sprite = pygame.Surface(canvas.size, pygame.SRCALPHA)
+            self._draw_card_base(sprite, here.move(-canvas.x, -canvas.y), fill, s, color_hex, shape, name,
+                                 3.5 if blinking else 0.0)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            cached = self._cards[key] = (sprite, canvas.topleft)
+        sprite, offset = cached
+        topleft = (card.x + offset[0], card.y + offset[1])
+        if not screen.get_rect().contains(pygame.Rect(topleft, sprite.get_size())):
+            return False
+        screen.blit(sprite, topleft)
+        return True
+
     def _status(self, screen, text: str, area: pygame.Rect, s) -> None:
-        surf = self._font(int(14 * s)).render(text, True, INK_DARK)
+        surf = self._text(int(14 * s), text)
         screen.blit(surf, surf.get_rect(center=area.center))
 
     def _bar(self, screen, rect: pygame.Rect, value: float, color, s) -> None:
@@ -715,9 +914,31 @@ class FishingMinigame(BaseMinigame):
         pygame.draw.circle(screen, CARD_WHITE, eye, max(2, int(size * 0.17)))
         pygame.draw.circle(screen, INK_DARK, eye, max(1, int(size * 0.09)))
 
-    def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill) -> None:
-        surf = self._font(int(size * s)).render(text, True, INK_DARK)
+    @staticmethod
+    def _pill_extent(surf: pygame.Surface, center: tuple[int, int], s) -> pygame.Rect:
+        """Todo lo que toca una píldora (con su sombra y su borde), con un píxel de sobra."""
+        box = surf.get_rect(center=center).inflate(int(16 * s), int(10 * s))
+        shadow = max(2, int(3 * s))
+        return box.union(box.move(shadow, shadow)).inflate(4, 4)
+
+    def _text(self, size: int, text: str) -> pygame.Surface:
+        """El texto ya dibujado: solo cambia con los puntos, el cronómetro y los avisos, así que se guarda."""
+        if not self.scene_cache_enabled:
+            return self._font(size).render(text, True, INK_DARK)
+        key = (max(10, size), text)
+        surf = self._texts.get(key)
+        if surf is None:
+            if len(self._texts) >= 256:
+                self._texts.clear()
+            surf = self._texts[key] = self._font(size).render(text, True, INK_DARK)
+        return surf
+
+    def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill,
+              boxes: list[pygame.Rect] | None = None) -> None:
+        surf = self._text(int(size * s), text)
         box = surf.get_rect(center=center).inflate(int(16 * s), int(10 * s))
         _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
                           shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
         screen.blit(surf, surf.get_rect(center=center))
+        if boxes is not None:
+            boxes.append(self._pill_extent(surf, center, s))
