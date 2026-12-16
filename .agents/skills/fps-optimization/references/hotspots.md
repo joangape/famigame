@@ -77,6 +77,17 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   that survives is a gap in the tests (here: resolution changes, sound label with the other
   button selected, blink times that never hit the blink window).
 - Fall back to the original drawing while something animates (join, ping): no regression.
+- A screen that **never animates** (game select) needs no dynamic part at all: cache the
+  whole screen (key: size, content, selection, roster, blink) and blit it. Select went
+  from 17.5 to 49.1 FPS on the Pi (render 44 → 8 ms). Bound the cache (4 entries of
+  3.7 MB): the cursor moves, each position is a different key.
+- When mutation-testing a cache key, **change each field in isolation** in the test. Fields
+  that change together hide each other (changing `played_ids` through `set_games` also moves
+  the cursor; editing the instructions right after moving the cursor): the first run of the
+  select cache missed 3 of 12 mutations for that reason.
+- Shared helpers matter: `_draw_neobrutalist_background` (`src/screens.py`) redraws 727 dots
+  and a fill every frame, 15.8 ms on the Pi, for **five** screens (intro, countdown, results,
+  podium, select). Cache it per `(w, h)` in the runs of the screens that still use it.
 - Next step beyond this layer (needs a decision): `screen` keeps its pixels between frames,
   so repainting only the dynamic rectangle would remove the full-screen copy. It changes
   the contract between renderers (invalidate when another screen draws, on fullscreen

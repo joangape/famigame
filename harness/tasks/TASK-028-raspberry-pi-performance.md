@@ -26,6 +26,7 @@ Reparto por fotograma a 720p (~50 ms): `display.flip` ~13 ms, `draw.rect` ~11 ms
 | Objetivo | Fecha | FPS antes → después | total p95 ms antes → después | Cambios | Pendiente de decidir |
 |---|---|---|---|---|---|
 | lobby | 2026-12-16 | 22,6 → 47,0 (4 jugadores); 26,0 → 46,3 (0), 19,9 → 44,9 (8), 17,9 → 46,7 (12) | 46,2 → 22,4 | Escena estática en caché (fondo, paneles, tarjetas, botón no seleccionado); solo se redibuja el botón que late. Imagen idéntica al píxel (36 pruebas de equivalencia) | Pantalla persistente sin copia completa (→ 60 FPS, toca `screen_manager.py`); resolución interna menor |
+| select | 2026-12-17 | 17,5 → 49,1 (4 jugadores); 17,9 → 47,5 (0), 16,7 → 47,5 (8) | 61,1 → 21,3 | Pantalla entera en caché (clave: tamaño, juegos, jugados, cursor, jugadores, parpadeo); imagen idéntica al píxel (34 pruebas de equivalencia) | Pantalla persistente sin copia completa (→ 60 FPS); resolución interna menor |
 | game:sumo | 2026-12-16 | 21,7 (300 fotogramas) | 49,7 | — | — |
 
 ## Qué se sabe de la causa

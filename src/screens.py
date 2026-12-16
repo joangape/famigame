@@ -1259,6 +1259,10 @@ class GameSelectRenderer:
         self.played_ids: set[str] = set()
         self.selected_index: int = 0
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Pantalla ya dibujada (ver render). Se puede apagar para compararla píxel a píxel
+        # con el dibujado completo (tests/test_select_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene_cache: dict[tuple, pygame.Surface] = {}
 
     def set_games(self, games: list[MinigameInfo], played_ids: set[str]) -> None:
         self.games = list(games)
@@ -1324,6 +1328,33 @@ class GameSelectRenderer:
         screen.blit(text, text.get_rect(center=tag.center))
 
     def render(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
+        """
+        Esta pantalla no se anima: solo cambia al mover la cruceta, al entrar o salir gente
+        y cuando parpadean los avatares. Dibujarla entera cuesta ~44 ms por fotograma en la
+        Raspberry Pi 3B+ y copiarla ya hecha, ~7 ms, así que se guarda el resultado.
+        """
+        if not self.scene_cache_enabled:
+            self._draw_scene(screen, players, now)
+            return
+        w, h = screen.get_size()
+        key = (
+            w, h, self.selected_index, frozenset(self.played_ids),
+            tuple((g.id, g.title, g.instructions, g.cooperative) for g in self.games),
+            tuple((p.name, p.color, p.shape) for p in players),
+            bool(players) and (now % 3.6) > 3.45,  # los avatares parpadean
+        )
+        scene = self._scene_cache.get(key)
+        if scene is None:
+            while len(self._scene_cache) >= 4:  # 3,7 MB cada una: se descarta la más antigua
+                del self._scene_cache[next(iter(self._scene_cache))]
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            self._draw_scene(scene, players, now)
+            self._scene_cache[key] = scene
+        screen.blit(scene, (0, 0))
+
+    def _draw_scene(self, screen: pygame.Surface, players: list[Player], now: float) -> None:
         w, h = screen.get_size()
         scale = min(w / 1280.0, h / 720.0)
         _draw_neobrutalist_background(screen, w, h)
