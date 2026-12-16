@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import math
 import random
 import threading
@@ -16,6 +17,7 @@ from src.host_ui import (
     DOT_CREAM,
     INK_DARK,
     _draw_shadow_card,
+    _star_points,
     draw_cute_avatar,
     hex_to_rgb,
 )
@@ -84,6 +86,38 @@ CATCHER_INFO = MinigameInfo(
 )
 
 
+@functools.lru_cache(maxsize=512)
+def _avatar_translation_safe(shape: str, radius: int) -> bool:
+    """
+    Si el avatar se dibuja igual en un lienzo que en la pantalla, estén donde estén. Casi todo el
+    dibujo usa enteros, pero la estrella y la gota calculan los vértices con decimales y pygame los
+    trunca: si un vértice cae a una milmillonésima de un entero (el radio es múltiplo de 25 y el
+    radio por 1,12 sale 28,000000000000004), el truncado depende del error de redondeo de la suma
+    con la posición del centro, y el sprite pinta distinto que a mano. Esos tamaños se dibujan a mano.
+    """
+    r = max(10, int(radius))
+    if shape == "star":
+        points = _star_points(0.0, 0.0, r * 1.12, r * 0.56, 5)
+    elif shape == "drop":
+        points = [(0.0, -r * 1.12)]
+        for i in range(17):
+            ang = -math.pi * 0.15 + (math.pi * 1.3 * i / 16)
+            points.append((math.cos(ang) * r * 0.92, r * 0.15 + math.sin(ang) * r * 0.85))
+    else:
+        return True
+    for point in points:
+        for v in point:
+            d = v - round(v)
+            if d != 0.0 and abs(d) < 1e-9 and not (round(v) == 0 and d > 0):
+                return False
+    return True
+
+
+def _avatar_half(radius: int) -> int:
+    """Medio lado del cuadrado que contiene el avatar (la figura más ancha sobresale 1,12 radios)."""
+    return int(max(10, radius) * 1.25) + 4
+
+
 @dataclass(frozen=True)
 class Drop:
     time: float
@@ -145,6 +179,14 @@ class CatcherMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa en caché; False dibuja todo a mano en cada fotograma y es la
+        # referencia con la que las pruebas comparan píxeles (tests/test_catcher_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._scene_boxes: list[pygame.Rect] = []
+        self._texts: dict[tuple, pygame.Surface] = {}
+        self._avatars: dict[tuple, pygame.Surface] = {}
         self._rng = rng if rng is not None else random.Random()
         super().__init__(
             info=info,
@@ -331,6 +373,46 @@ class CatcherMinigame(BaseMinigame):
 
     # ------------------------------------------------------------------ dibujo
 
+    def _avatar(self, screen: pygame.Surface, center: tuple[int, int], radius: int, color_hex: str,
+                shape: str, now: float) -> None:
+        """
+        Un avatar como sprite: solo cambia con el color, la forma, el tamaño y el parpadeo. Se pega solo
+        si cabe entero en la pantalla (pygame recorta distinto lo que se sale) y si se dibuja igual en
+        cualquier posición; si no, se dibuja a mano.
+        """
+        if self.scene_cache_enabled and _avatar_translation_safe(shape, radius):
+            half = _avatar_half(radius)
+            topleft = (center[0] - half, center[1] - half)
+            if screen.get_rect().contains(pygame.Rect(topleft, (2 * half, 2 * half))):
+                blinking = (now % 3.6) > 3.45
+                key = (color_hex, shape, radius, blinking)
+                sprite = self._avatars.get(key)
+                if sprite is None:
+                    if len(self._avatars) >= 64:
+                        self._avatars.clear()
+                    sprite = pygame.Surface((2 * half, 2 * half), pygame.SRCALPHA)
+                    draw_cute_avatar(sprite, (half, half), radius, color_hex=color_hex, shape=shape,
+                                     is_pinging=False, t=3.5 if blinking else 0.0)
+                    if pygame.display.get_surface() is not None:
+                        sprite = sprite.convert_alpha()
+                    self._avatars[key] = sprite
+                screen.blit(sprite, topleft)
+                return
+        draw_cute_avatar(screen, center, radius, color_hex=color_hex, shape=shape,
+                         is_pinging=False, t=now)
+
+    def _text(self, size: int, text: str) -> pygame.Surface:
+        """El texto ya dibujado: solo cambia con los puntos y el cronómetro, así que se guarda."""
+        if not self.scene_cache_enabled:
+            return self._font(size).render(text, True, INK_DARK)
+        key = (max(10, size), text)
+        surf = self._texts.get(key)
+        if surf is None:
+            if len(self._texts) >= 256:
+                self._texts.clear()
+            surf = self._texts[key] = self._font(size).render(text, True, INK_DARK)
+        return surf
+
     def _font(self, size: int) -> pygame.font.Font:
         size = max(10, size)
         if size not in self._fonts:
@@ -352,37 +434,124 @@ class CatcherMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_header(screen, s, pt)
+            cached = self.scene_cache_enabled and self._blit_scene(screen, w, h, s, pt)
+            if not cached:
+                _draw_neobrutalist_background(screen, w, h)
+                self._render_header(screen, s, pt)
             drops = self.live_drops()
             for index, basket in enumerate(self.baskets.values()):
-                self._render_lane(screen, index, basket, drops, s, pt, now)
+                self._render_lane(screen, index, basket, drops, s, pt, now, cached)
 
-    def _render_header(self, screen, s, pt) -> None:
-        left = max(0, math.ceil(DURATION - self.elapsed - 1e-9))
+    def _time_left(self) -> int:
+        return max(0, math.ceil(DURATION - self.elapsed - 1e-9))
+
+    def _render_timer(self, screen, s, pt) -> None:
+        left = self._time_left()
         self._pill(screen, f"{left} s", pt(640, 32), 22, s,
                    ACCENT_CORAL if left <= 10 else CARD_WHITE)
-        # Leyenda: qué vale cada cosa.
+
+    def _render_legend(self, screen, s, pt, boxes: list[pygame.Rect] | None = None) -> None:
+        """Leyenda: qué vale cada cosa. Con `boxes`, anota lo que ocupa cada elemento."""
         for i, (kind, text) in enumerate(((FRUIT, "+1"), (GOLDEN, "+3"), (BOMB, "-2"))):
             x = 60 + i * 100
             self._draw_item(screen, kind, pt(x, 32), 15 * s, 0)
-            self._pill(screen, text, pt(x + 40, 32), 15, s, CARD_WHITE)
-        self._pill(screen, "Cruceta: izquierda / derecha", pt(1110, 32), 15, s, CARD_WHITE)
+            self._pill(screen, text, pt(x + 40, 32), 15, s, CARD_WHITE, boxes)
+        self._pill(screen, "Cruceta: izquierda / derecha", pt(1110, 32), 15, s, CARD_WHITE, boxes)
 
-    def _render_lane(self, screen, index: int, basket: Basket, drops, s, pt, now) -> None:
+    def _render_header(self, screen, s, pt) -> None:
+        self._render_timer(screen, s, pt)
+        self._render_legend(screen, s, pt)
+
+    def _lane_rects(self, index: int, s, pt) -> tuple[float, pygame.Rect, pygame.Rect, int]:
+        """El carril, su suelo y la y donde acaba el marcador (en píxeles), y la x lógica del carril."""
         width = self.lane_width
         x = self.lane_left(index)
         left, top = pt(x, LANE_TOP)
         right, bottom = pt(x + width, LANE_BOTTOM)
         lane = pygame.Rect(left, top, right - left, bottom - top)
+        ground_top = pt(0, GROUND_Y)[1]
+        ground = pygame.Rect(left, ground_top, lane.width, bottom - ground_top)
+        return x, lane, ground, pt(0, SKY_TOP)[1]
+
+    @staticmethod
+    def _draw_lane_base(surface: pygame.Surface, lane: pygame.Rect, ground: pygame.Rect,
+                        connected: bool, s) -> None:
+        """El cielo y el suelo del carril (gris si el jugador se ha desconectado)."""
         radius = int(10 * s)
-        pygame.draw.rect(screen, SKY_COLOR if basket.connected else DOT_CREAM, lane,
-                         border_radius=radius)
-        ground = pygame.Rect(left, pt(0, GROUND_Y)[1], lane.width, bottom - pt(0, GROUND_Y)[1])
-        pygame.draw.rect(screen, GROUND_COLOR if basket.connected else GREY, ground,
+        pygame.draw.rect(surface, SKY_COLOR if connected else DOT_CREAM, lane, border_radius=radius)
+        pygame.draw.rect(surface, GROUND_COLOR if connected else GREY, ground,
                          border_bottom_left_radius=radius, border_bottom_right_radius=radius)
 
-        sky_top = pt(0, SKY_TOP)[1]
+    @staticmethod
+    def _draw_lane_header(surface: pygame.Surface, lane: pygame.Rect, sky_top: int, s) -> pygame.Rect:
+        """La tarjeta blanca del marcador, en lo alto del carril."""
+        header = pygame.Rect(lane.x, lane.y, lane.width, sky_top - lane.y)
+        pygame.draw.rect(surface, CARD_WHITE, header,
+                         border_top_left_radius=int(10 * s), border_top_right_radius=int(10 * s))
+        return header
+
+    def _scene_ok(self, s, pt) -> bool:
+        """Los carriles no se pisan entre sí (a escalas diminutas el orden de dibujo importaría)."""
+        previous = None
+        for index in range(len(self.baskets)):
+            lane = self._lane_rects(index, s, pt)[1]
+            if previous is not None and lane.left <= previous.right:
+                return False
+            previous = lane
+        return True
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, s: float, pt) -> bool:
+        """
+        El fondo (727 círculos), la leyenda, el cielo, el suelo y la tarjeta del marcador de cada carril
+        solo cambian con el tamaño y con quién sigue conectado: se dibujan una vez en una capa y se copian
+        de una vez. El cronómetro, que cambia cada segundo, se dibuja encima; en el original iba debajo
+        de la leyenda y de los carriles, así que si sus cajas se tocan (pantallas diminutas) se devuelve
+        False y se dibuja todo a mano.
+        """
+        flags = tuple(b.connected for b in self.baskets.values())
+        key = (w, h, len(self.players), flags)
+        if self._scene is None or self._scene_key != key:
+            if not self._scene_ok(s, pt):
+                self._scene = self._scene_key = None
+                return False
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            boxes: list[pygame.Rect] = []
+            _draw_neobrutalist_background(scene, w, h)
+            self._render_legend(scene, s, pt, boxes)
+            for index, connected in enumerate(flags):
+                _, lane, ground, sky_top = self._lane_rects(index, s, pt)
+                self._draw_lane_base(scene, lane, ground, connected, s)
+                self._draw_lane_header(scene, lane, sky_top, s)
+                boxes.append(lane.inflate(8, 8))
+            self._scene, self._scene_key, self._scene_boxes = scene, key, boxes
+        if self._scene is None:
+            return False
+        timer = self._text(int(22 * s), f"{self._time_left()} s")
+        extent = timer.get_rect(center=pt(640, 32)).inflate(int(16 * s), int(10 * s))
+        extent = extent.union(extent.move(max(2, int(3 * s)), max(2, int(3 * s)))).inflate(4, 4)
+        if extent.collidelist(self._scene_boxes) >= 0:
+            return False
+        screen.blit(self._scene, (0, 0))
+        self._render_timer(screen, s, pt)
+        return True
+
+    def _render_lane(self, screen, index: int, basket: Basket, drops, s, pt, now,
+                     cached: bool = False) -> None:
+        """
+        Dibuja un carril. Con `cached` el cielo, el suelo y la tarjeta del marcador ya están en la capa.
+        Lo que se sale de un carril (la cesta aturdida tiembla, el aviso de puntos es ancho) cae en la
+        separación entre carriles: en el original el carril siguiente lo tapaba, y con la capa no hace falta
+        porque no llega (las pruebas lo comprueban con miles de estados y tamaños).
+        """
+        width = self.lane_width
+        x, lane, ground, sky_top = self._lane_rects(index, s, pt)
+        left, bottom = lane.left, lane.bottom
+        radius = int(10 * s)
+        if not cached:
+            self._draw_lane_base(screen, lane, ground, basket.connected, s)
+
         previous = screen.get_clip()
         screen.set_clip(pygame.Rect(left, sky_top, lane.width, bottom - sky_top))
         caught = self.caught[basket.player.id]
@@ -393,7 +562,7 @@ class CatcherMinigame(BaseMinigame):
         screen.set_clip(previous)
 
         self._render_basket(screen, basket, x, s, pt, now)
-        self._render_score(screen, basket, lane, sky_top, s, now)
+        self._render_score(screen, basket, lane, sky_top, s, now, card=not cached)
         pygame.draw.rect(screen, INK_DARK, lane, max(2, int(3 * s)), border_radius=radius)
 
         age = self.elapsed - basket.popup_at
@@ -403,23 +572,24 @@ class CatcherMinigame(BaseMinigame):
                        pt(x + basket.x * width, MOUTH_Y - 46 - 40 * age), 22, s,
                        ACCENT_YELLOW if good else ACCENT_CORAL)
 
-    def _render_score(self, screen, basket: Basket, lane: pygame.Rect, sky_top, s, now) -> None:
+    def _render_score(self, screen, basket: Basket, lane: pygame.Rect, sky_top, s, now,
+                      card: bool = True) -> None:
         """Marcador en la cabecera del carril: avatar, nombre y puntos."""
         player = basket.player
-        header = pygame.Rect(lane.x, lane.y, lane.width, sky_top - lane.y)
-        pygame.draw.rect(screen, CARD_WHITE, header,
-                         border_top_left_radius=int(10 * s), border_top_right_radius=int(10 * s))
+        if card:
+            header = self._draw_lane_header(screen, lane, sky_top, s)
+        else:  # la tarjeta ya está en la capa
+            header = pygame.Rect(lane.x, lane.y, lane.width, sky_top - lane.y)
         pygame.draw.line(screen, INK_DARK, header.bottomleft, header.bottomright,
                          max(2, int(3 * s)))
-        draw_cute_avatar(screen, (header.centerx, header.y + int(22 * s)), int(14 * s),
-                         color_hex=player.color if basket.connected else "#8D99AE",
-                         shape=player.shape, is_pinging=False, t=now)
+        self._avatar(screen, (header.centerx, header.y + int(22 * s)), int(14 * s),
+                     player.color if basket.connected else "#8D99AE", player.shape, now)
         room = header.width - int(8 * s)
-        name = self._font(int(13 * s)).render(player.name[:10], True, INK_DARK)
+        name = self._text(int(13 * s), player.name[:10])
         area = pygame.Rect(0, 0, min(room, name.get_width()), name.get_height())
         screen.blit(name, area.move(header.centerx - area.width // 2, header.y + int(40 * s)),
                     area)
-        points = self._font(int(30 * s)).render(str(basket.points), True, INK_DARK)
+        points = self._text(int(30 * s), str(basket.points))
         screen.blit(points, points.get_rect(center=(header.centerx, header.y + int(78 * s))))
 
     def _render_basket(self, screen, basket: Basket, x: float, s, pt, now) -> None:
@@ -438,10 +608,8 @@ class CatcherMinigame(BaseMinigame):
         pygame.draw.polygon(screen, INK_DARK, body, line)
         pygame.draw.line(screen, INK_DARK, pt(center - half, MOUTH_Y),
                          pt(center + half, MOUTH_Y), max(3, int(7 * s)))
-        draw_cute_avatar(screen, pt(center, MOUTH_Y + BASKET_HEIGHT * 0.55),
-                         int(min(15, half * 0.6) * s), color_hex=basket.player.color
-                         if basket.connected else "#8D99AE",
-                         shape=basket.player.shape, is_pinging=False, t=now)
+        self._avatar(screen, pt(center, MOUTH_Y + BASKET_HEIGHT * 0.55), int(min(15, half * 0.6) * s),
+                     basket.player.color if basket.connected else "#8D99AE", basket.player.shape, now)
         if stunned:
             # Estrellitas girando sobre la cesta.
             for i in range(3):
@@ -483,9 +651,16 @@ class CatcherMinigame(BaseMinigame):
         pygame.draw.ellipse(screen, ACCENT_MINT,
                             (cx + r // 6, cy - int(r * 1.5), int(r * 0.8), int(r * 0.45)))
 
-    def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill) -> None:
-        surf = self._font(int(size * s)).render(text, True, INK_DARK)
+    def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill,
+              boxes: list[pygame.Rect] | None = None) -> pygame.Rect:
+        """Dibuja una píldora de texto; devuelve todo lo que toca (con su sombra y su borde)."""
+        surf = self._text(int(size * s), text)
         box = surf.get_rect(center=center).inflate(int(16 * s), int(10 * s))
+        shadow = max(2, int(3 * s))
         _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
-                          shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
+                          shadow_offset=shadow, border_width=max(2, int(3 * s)))
         screen.blit(surf, surf.get_rect(center=center))
+        extent = box.union(box.move(shadow, shadow)).inflate(4, 4)
+        if boxes is not None:
+            boxes.append(extent)
+        return extent
