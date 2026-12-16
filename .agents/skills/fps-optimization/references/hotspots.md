@@ -133,6 +133,14 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   a layer if a change of blink phase only repaints the stripes (same polygons, same last writer)
   and a change of radius restores only the old ring's bounding box from the background.
 
+- A scrolling belt (treadmill_dash, stripes at integer pixels): one opaque strip per **distinct stripe-position tuple**
+  (60 at 1280 wide, shared by all lanes, bounded) replaced ~25 primitives per lane: -1.4 ms for 4 lanes. Per-lane
+  layers that were drawn card by card can only move into one scene layer if lane content never spills into the next
+  lane (below scale 0.25 it does: draw by hand).
+- Mutation tests: a sprite whose fill equals the colour behind it (white name tag on a white card) is invisible, so the
+  test needs a cream card or an obstacle behind it; and font sizes are clamped (`max(10, ...)`), so a key field derived
+  from the scale can look removable at small scales. Search the screen widths where **only that field** changes.
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.

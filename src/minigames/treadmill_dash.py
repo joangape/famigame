@@ -46,6 +46,9 @@ JUMP_CLEARANCE: float = 0.3
 TRIP_HAPTIC_PATTERN: list[int] = [80]
 TIERED_BASE_SCORES: list[int] = [100, 60, 40, 20]
 
+_MIN_CACHED_SCALE: float = 0.25  # escala mínima (ancho/1280, alto/720) con la que se usan las cachés
+_BELT_STEP: float = 60.0  # separación de las franjas de la cinta, en unidades lógicas
+
 LOW = "low"
 HIGH = "high"
 
@@ -102,6 +105,16 @@ class TreadmillDashMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con las capas en caché; False dibuja todo a mano en cada fotograma y es la
+        # referencia con la que las pruebas comparan píxeles (tests/test_treadmill_dash_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._cached: bool = False  # si el último render usó las cachés
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._belt_strips: dict[tuple, pygame.Surface] = {}
+        self._avatars: dict[tuple, tuple[pygame.Surface, int, int]] = {}
+        self._labels: dict[str, tuple[tuple, pygame.Surface, tuple[int, int]]] = {}
+        self._timer: tuple[tuple, pygame.Surface | None] | None = None
         super().__init__(
             info=info,
             players=players or [],
@@ -270,16 +283,131 @@ class TreadmillDashMinigame(BaseMinigame):
             w, h = screen.get_size()
             scale = get_scale_factor(w, h)
             sx = w / TRACK_WIDTH
-            _draw_neobrutalist_background(screen, w, h)
+            # Por debajo de este tamaño los carriles son tan bajos que el contenido de uno invade al
+            # siguiente, y entonces importa el orden de dibujo carril a carril: se dibuja todo a mano.
+            cached = self.scene_cache_enabled and scale >= _MIN_CACHED_SCALE
+            self._cached = cached
+            if cached:
+                self._blit_scene(screen, w, h, scale)
+            else:
+                _draw_neobrutalist_background(screen, w, h)
 
-            top = int(96 * scale)
-            count = max(1, len(self.runners))
-            lane_h = min(int(170 * scale), (h - top - int(12 * scale)) // count)
-            y = top + (h - top - int(12 * scale) - lane_h * count) // 2
-            for runner in self.runners.values():
-                self._render_lane(screen, runner, pygame.Rect(0, y, w, lane_h), sx, scale, now)
-                y += lane_h
+            for runner, lane in self._lanes(w, h, scale):
+                if cached:
+                    self._render_lane_cached(screen, runner, lane, sx, scale, now)
+                else:
+                    self._render_lane(screen, runner, lane, sx, scale, now)
             self._render_timer(screen, scale)
+
+    def _lanes(self, w: int, h: int, scale: float) -> list[tuple[Runner, pygame.Rect]]:
+        top = int(96 * scale)
+        count = max(1, len(self.runners))
+        lane_h = min(int(170 * scale), (h - top - int(12 * scale)) // count)
+        y = top + (h - top - int(12 * scale) - lane_h * count) // 2
+        lanes = []
+        for runner in self.runners.values():
+            lanes.append((runner, pygame.Rect(0, y, w, lane_h)))
+            y += lane_h
+        return lanes
+
+    @staticmethod
+    def _lane_geometry(lane: pygame.Rect, scale: float) -> tuple[int, int, pygame.Rect, int, pygame.Rect, int]:
+        """Unidad, grosor del borde, cinta, suelo, tarjeta y lado de las casillas de la meta."""
+        unit = min(int(lane.height * 0.45), int(64 * scale))
+        border = max(2, int(3 * scale))
+        belt = pygame.Rect(lane.x, lane.bottom - int(lane.height * 0.28), lane.width, int(lane.height * 0.2))
+        card = lane.inflate(-int(12 * scale), -int(6 * scale))
+        cell = max(4, int(9 * scale))
+        return unit, border, belt, belt.top, card, cell
+
+    def _draw_finish(self, surface: pygame.Surface, card: pygame.Rect, belt: pygame.Rect, border: int,
+                     cell: int, sx: float) -> None:
+        """Meta ajedrezada."""
+        finish = int((FINISH_X + PLAYER_WIDTH / 2) * sx)
+        for row, cy in enumerate(range(card.top + border, belt.top, cell)):
+            for col in range(2):
+                color = INK_DARK if (row + col) % 2 == 0 else ACCENT_YELLOW
+                pygame.draw.rect(surface, color, (finish + col * cell, cy, cell, min(cell, belt.top - cy)))
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, scale: float) -> None:
+        """
+        El fondo (727 círculos), las tarjetas de los carriles y la meta ajedrezada no cambian durante
+        la partida: se dibujan una vez en una capa y se copian de una vez. Solo la rehace un cambio de
+        tamaño o de quién sigue conectado (cambia el color de su tarjeta).
+        """
+        runners = tuple(r.connected for r in self.runners.values())
+        key = (w, h, runners)
+        if self._scene is None or self._scene_key != key:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            _draw_neobrutalist_background(scene, w, h)
+            sx = w / TRACK_WIDTH
+            for runner, lane in self._lanes(w, h, scale):
+                _, border, belt, _, card, cell = self._lane_geometry(lane, scale)
+                _draw_shadow_card(
+                    scene, card, fill=CARD_WHITE if runner.connected else DOT_CREAM,
+                    radius=int(12 * scale), shadow_offset=max(1, int(2 * scale)), border_width=border,
+                )
+                self._draw_finish(scene, card, belt, border, cell, sx)
+            self._scene, self._scene_key = scene, key
+        screen.blit(self._scene, (0, 0))
+
+    def _render_lane_cached(
+        self,
+        screen: pygame.Surface,
+        runner: Runner,
+        lane: pygame.Rect,
+        sx: float,
+        scale: float,
+        now: float,
+    ) -> None:
+        unit, border, belt, ground, card, _ = self._lane_geometry(lane, scale)
+
+        stripes = self._belt_stripes(sx)
+        if belt.x == 0 and screen.get_rect().contains(belt):
+            screen.blit(self._belt_strip(belt, border, stripes), belt.topleft)
+        else:  # la tira solo vale si cabe: pygame recorta distinto las primitivas que se salen
+            self._draw_belt(screen, belt, border, stripes)
+
+        self._render_obstacles(screen, sx, scale, ground, unit, border, card)
+        self._render_runner(screen, runner, int(runner.x * sx), ground, unit, scale, now)
+        self._render_label(screen, runner, card, scale)
+
+    def _belt_stripes(self, sx: float) -> tuple[int, ...]:
+        """Posición en x de cada franja de la cinta, a la velocidad real de la cinta."""
+        offset = (self.elapsed * BELT_SPEED) % _BELT_STEP
+        xs = []
+        x = -offset
+        while x < TRACK_WIDTH:
+            xs.append(int(x * sx))
+            x += _BELT_STEP
+        return tuple(xs)
+
+    @staticmethod
+    def _draw_belt(surface: pygame.Surface, belt: pygame.Rect, border: int, stripes: tuple[int, ...]) -> None:
+        pygame.draw.rect(surface, (92, 96, 120), belt)
+        for px in stripes:
+            pygame.draw.line(surface, DOT_CREAM, (px + belt.height // 2, belt.top), (px, belt.bottom - 1), border)
+        pygame.draw.rect(surface, INK_DARK, belt, width=border)
+
+    def _belt_strip(self, belt: pygame.Rect, border: int, stripes: tuple[int, ...]) -> pygame.Surface:
+        """
+        La cinta (relleno, franjas y borde) en una de sus posiciones. Las franjas van de a píxel, así
+        que hay una cantidad pequeña de posiciones distintas (60 a 1280 de ancho) y cada una se dibuja
+        una vez. Los carriles comparten el mismo tamaño de cinta, así que comparten las tiras.
+        """
+        key = (belt.size, border, stripes)
+        strip = self._belt_strips.get(key)
+        if strip is None:
+            if len(self._belt_strips) >= 256:
+                self._belt_strips.clear()
+            strip = pygame.Surface(belt.size)
+            if pygame.display.get_surface() is not None:
+                strip = strip.convert()
+            self._draw_belt(strip, pygame.Rect((0, 0), belt.size), border, stripes)
+            self._belt_strips[key] = strip
+        return strip
 
     def _render_lane(
         self,
@@ -290,12 +418,9 @@ class TreadmillDashMinigame(BaseMinigame):
         scale: float,
         now: float,
     ) -> None:
-        unit = min(int(lane.height * 0.45), int(64 * scale))
-        border = max(2, int(3 * scale))
-        belt = pygame.Rect(lane.x, lane.bottom - int(lane.height * 0.28), lane.width, int(lane.height * 0.2))
-        ground = belt.top
+        """Dibujo completo, a mano, de un carril: la referencia de las cachés."""
+        unit, border, belt, ground, card, cell = self._lane_geometry(lane, scale)
 
-        card = lane.inflate(-int(12 * scale), -int(6 * scale))
         _draw_shadow_card(
             screen, card, fill=CARD_WHITE if runner.connected else DOT_CREAM,
             radius=int(12 * scale), shadow_offset=max(1, int(2 * scale)), border_width=border,
@@ -312,14 +437,15 @@ class TreadmillDashMinigame(BaseMinigame):
             x += step
         pygame.draw.rect(screen, INK_DARK, belt, width=border)
 
-        # Meta ajedrezada.
-        cell = max(4, int(9 * scale))
-        finish = int((FINISH_X + PLAYER_WIDTH / 2) * sx)
-        for row, cy in enumerate(range(card.top + border, belt.top, cell)):
-            for col in range(2):
-                color = INK_DARK if (row + col) % 2 == 0 else ACCENT_YELLOW
-                pygame.draw.rect(screen, color, (finish + col * cell, cy, cell, min(cell, belt.top - cy)))
+        self._draw_finish(screen, card, belt, border, cell, sx)
+        self._render_obstacles(screen, sx, scale, ground, unit, border, card)
+        self._render_runner(screen, runner, int(runner.x * sx), ground, unit, scale, now)
+        self._render_label(screen, runner, card, scale)
 
+    def _render_obstacles(
+        self, screen: pygame.Surface, sx: float, scale: float, ground: int, unit: int, border: int,
+        card: pygame.Rect,
+    ) -> None:
         ow = int(OBSTACLE_WIDTH * sx)
         for obstacle in self.obstacles:
             left = int(obstacle.x * sx) - ow // 2
@@ -334,12 +460,37 @@ class TreadmillDashMinigame(BaseMinigame):
                     pygame.draw.line(screen, INK_DARK, (box.left, stripe), (box.right - 1, stripe), border)
             pygame.draw.rect(screen, INK_DARK, box, width=border)
 
-        self._render_runner(screen, runner, int(runner.x * sx), ground, unit, scale, now)
-
+    def _render_label(self, screen: pygame.Surface, runner: Runner, card: pygame.Rect, scale: float) -> None:
         done = int(100 * (runner.x - START_X) / (FINISH_X - START_X))
-        label = self._font(int(14 * scale)).render(
-            f"{runner.player.number}. {runner.player.name[:10]}  {max(0, min(100, done))}%", True, INK_DARK
-        )
+        text = f"{runner.player.number}. {runner.player.name[:10]}  {max(0, min(100, done))}%"
+        font = self._font(int(14 * scale))
+        if self._cached:
+            # La placa solo cambia cuando cambia el porcentaje (cada ~0,3 s): se guarda la última de
+            # cada jugador, que ya acota la caché.
+            pad_x, pad_y = int(8 * scale), int(2 * scale)
+            key = (text, int(14 * scale), pad_x, pad_y)
+            memo = self._labels.get(runner.player.id)
+            if memo is None or memo[0] != key:
+                label = font.render(text, True, INK_DARK)
+                tag = label.get_rect()
+                outer = tag.inflate(pad_x, pad_y)
+                tag.topleft = (tag.x - outer.x, tag.y - outer.y)
+                sprite = pygame.Surface(outer.size, pygame.SRCALPHA)
+                pygame.draw.rect(sprite, CARD_WHITE, (0, 0, outer.w, outer.h), border_radius=6)
+                sprite.blit(label, tag)
+                if pygame.display.get_surface() is not None:
+                    sprite = sprite.convert_alpha()
+                memo = self._labels[runner.player.id] = (key, sprite, tag.size)
+            sprite = memo[1]
+            # La placa se coloca como la tarjeta de texto: su esquina es card + (10, 6) y la placa
+            # sobresale (pad // 2) por cada lado.
+            tag = pygame.Rect((0, 0), memo[2])
+            tag.topleft = (card.x + int(10 * scale), card.y + int(6 * scale))
+            outer = tag.inflate(pad_x, pad_y)
+            if screen.get_rect().contains(outer):
+                screen.blit(sprite, outer.topleft)
+                return
+        label = font.render(text, True, INK_DARK)
         tag = label.get_rect(topleft=(card.x + int(10 * scale), card.y + int(6 * scale)))
         pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(8 * scale), int(2 * scale)), border_radius=6)
         screen.blit(label, tag)
@@ -361,17 +512,25 @@ class TreadmillDashMinigame(BaseMinigame):
             lift = int(abs(math.sin(self.elapsed * 14.0 + runner.player.number)) * 4 * scale)
 
         side = radius * 4
-        sprite = pygame.Surface((side, side), pygame.SRCALPHA)
-        draw_cute_avatar(
-            sprite, (side // 2, side // 2), radius,
-            color_hex=runner.player.color if runner.connected else "#8D99AE",
-            shape=runner.player.shape, is_pinging=False, t=now,
-        )
+        ducking = runner.duck_time > 0.0
+        color_hex = runner.player.color if runner.connected else "#8D99AE"
         center_y = ground - radius - lift
-        if runner.duck_time > 0.0:
-            sprite = pygame.transform.smoothscale(sprite, (side, side // 2))
+        if ducking:
             center_y = ground - radius // 2
-        screen.blit(sprite, sprite.get_rect(center=(cx, center_y)))
+        if self._cached:
+            sprite, ox, oy = self._avatar_sprite(color_hex, runner.player.shape, radius, now, ducking)
+            full = pygame.Rect(0, 0, side, side // 2 if ducking else side)
+            full.center = (cx, center_y)
+            screen.blit(sprite, (full.x + ox, full.y + oy))
+        else:
+            sprite = pygame.Surface((side, side), pygame.SRCALPHA)
+            draw_cute_avatar(
+                sprite, (side // 2, side // 2), radius,
+                color_hex=color_hex, shape=runner.player.shape, is_pinging=False, t=now,
+            )
+            if ducking:
+                sprite = pygame.transform.smoothscale(sprite, (side, side // 2))
+            screen.blit(sprite, sprite.get_rect(center=(cx, center_y)))
 
         if stunned:
             for i in range(3):
@@ -384,15 +543,75 @@ class TreadmillDashMinigame(BaseMinigame):
                 pygame.draw.polygon(screen, ACCENT_YELLOW, points)
                 pygame.draw.polygon(screen, INK_DARK, points, width=1)
 
+    def _avatar_sprite(
+        self, color_hex: str, shape: str, radius: int, now: float, ducking: bool
+    ) -> tuple[pygame.Surface, int, int]:
+        """
+        El avatar (con el aplastado de agacharse ya aplicado) recortado a lo que ocupa, más su posición
+        respecto a la esquina del lienzo completo. Solo cambia con el color, la forma, el tamaño, el
+        parpadeo (la única parte que depende del tiempo) y si se agacha. Los márgenes se calculan a mano:
+        get_bounding_rect cuesta ~10 ms por sprite en la Pi.
+        """
+        blinking = (now % 3.6) > 3.45
+        key = (color_hex, shape, radius, blinking, ducking)
+        cached = self._avatars.get(key)
+        if cached is None:
+            if len(self._avatars) >= 200:
+                self._avatars.clear()
+            side = radius * 4
+            canvas = pygame.Surface((side, side), pygame.SRCALPHA)
+            draw_cute_avatar(
+                canvas, (side // 2, side // 2), radius,
+                color_hex=color_hex, shape=shape, is_pinging=False, t=3.5 if blinking else 0.0,
+            )
+            height = side
+            if ducking:
+                canvas = pygame.transform.smoothscale(canvas, (side, side // 2))
+                height = side // 2
+            half = int(max(10, radius) * 1.25) + 4  # la figura más ancha sobresale 1,12 radios
+            crop = pygame.Rect(0, 0, 2 * half, 2 * half if not ducking else half + 2).clip(
+                pygame.Rect(0, 0, side, height))
+            crop.center = (side // 2, height // 2)
+            sprite = canvas.subsurface(crop).copy()
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            cached = self._avatars[key] = (sprite, crop.x, crop.y)
+        return cached
+
     def _render_timer(self, screen: pygame.Surface, scale: float) -> None:
         remaining = max(0.0, MATCH_DURATION - self.elapsed)
         pill = pygame.Rect(0, 0, int(360 * scale), int(50 * scale))
         pill.midtop = (screen.get_width() // 2, int(20 * scale))
+        fill = ACCENT_CORAL if remaining <= 10.0 else ACCENT_MINT
+        shadow = int(4 * scale)
+        message = f"¡Llega a la meta!  {math.ceil(remaining)}s"
+        covered = pygame.Rect(pill.x, pill.y, pill.w + shadow, pill.h + shadow)
+        if self._cached and screen.get_rect().contains(covered):
+            # Cambia una vez por segundo: el cartel entero (sombra, tarjeta y texto) se dibuja una vez
+            # por valor y se guarda el último.
+            key = (message, fill, pill.size, shadow, int(3 * scale), int(21 * scale))
+            if self._timer is None or self._timer[0] != key:
+                sprite = pygame.Surface((pill.w + shadow, pill.h + shadow), pygame.SRCALPHA)
+                local = pygame.Rect(0, 0, pill.w, pill.h)
+                _draw_shadow_card(
+                    sprite, local, fill=fill, radius=local.height // 2, shadow_offset=shadow,
+                    border_width=int(3 * scale),
+                )
+                text = self._font(int(21 * scale)).render(message, True, INK_DARK)
+                text_rect = text.get_rect(center=local.center)
+                if local.contains(text_rect):
+                    sprite.blit(text, text_rect)
+                    if pygame.display.get_surface() is not None:
+                        sprite = sprite.convert_alpha()
+                else:  # en pantallas diminutas el texto se sale del cartel y el lienzo lo recortaría
+                    sprite = None
+                self._timer = (key, sprite)
+            if self._timer[1] is not None:
+                screen.blit(self._timer[1], pill.topleft)
+                return
         _draw_shadow_card(
-            screen, pill, fill=ACCENT_CORAL if remaining <= 10.0 else ACCENT_MINT,
-            radius=pill.height // 2, shadow_offset=int(4 * scale), border_width=int(3 * scale),
+            screen, pill, fill=fill, radius=pill.height // 2, shadow_offset=shadow,
+            border_width=int(3 * scale),
         )
-        text = self._font(int(21 * scale)).render(
-            f"¡Llega a la meta!  {math.ceil(remaining)}s", True, INK_DARK
-        )
+        text = self._font(int(21 * scale)).render(message, True, INK_DARK)
         screen.blit(text, text.get_rect(center=pill.center))
