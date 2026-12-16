@@ -125,6 +125,14 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
 - The reference (uncached) path must not share the cache helper: in bomb_dodge the "uncached" dim
   silhouette went through the same cached sprite and hid a missing key field until the mutation test.
 
+- Sprites for HUD and moving entities (sumo, 37 FPS): do **not** crop them with `get_bounding_rect()`
+  (~10 ms per call on the Pi, a 286 ms first frame); compute the canvas margins from the drawing
+  geometry and let the pixel tests catch an overflow. Blit a sprite only if it lies fully inside the
+  screen: pygame clips partly off-screen primitives differently (1-2 pixels differ at the edge),
+  so those are drawn by hand. A ring that shrinks one pixel every few frames is cheap to keep in
+  a layer if a change of blink phase only repaints the stripes (same polygons, same last writer)
+  and a change of radius restores only the old ring's bounding box from the background.
+
 ### H3. Full-screen translucent overlays
 - Symptom: a `SRCALPHA` surface or `set_alpha` the size of the screen blitted every frame
   (pause dim, flashes, fog, vignettes, transition fades). 16–26 ms each on the Pi.

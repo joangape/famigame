@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 import math
 import threading
 
@@ -64,6 +65,9 @@ RING_COLOR = (236, 206, 160)
 RING_INNER_COLOR = (244, 220, 180)
 RING_SIDE_COLOR = (168, 130, 96)
 GHOST_COLOR = (206, 208, 214)
+# Por debajo de esta escala el texto (con tamaño mínimo) se sale de las cajas de los sprites y no se
+# recortaría igual: ahí se dibuja todo a mano.
+_MIN_SPRITE_SCALE: float = 0.5
 
 SUMO_INFO = MinigameInfo(
     id="sumo",
@@ -110,6 +114,15 @@ class SumoMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Fondo y ring ya dibujados (ver _blit_scene). Se pueden apagar para compararlos píxel a píxel
+        # con el dibujado completo (tests/test_sumo_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._backdrop: pygame.Surface | None = None
+        self._backdrop_key: tuple | None = None
+        self._scene: pygame.Surface | None = None
+        self._scene_state: tuple[int, bool] = (0, False)  # radio del ring y franjas encendidas
+        # Luchadores, tarjetas del marcador y carteles ya dibujados, por estado (ver _sprite).
+        self._sprites: dict[tuple, Any] = {}
         super().__init__(
             info=info,
             players=players or [],
@@ -335,12 +348,16 @@ class SumoMinigame(BaseMinigame):
             w, h = screen.get_size()
             s = min(w / 1280.0, h / 720.0)
             ox, oy = (w - 1280 * s) / 2, (h - 720 * s) / 2
+            sprites = self.scene_cache_enabled and s >= _MIN_SPRITE_SCALE
 
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_ring(screen, s, pt)
+            if self.scene_cache_enabled:
+                self._blit_scene(screen, w, h, s, pt)
+            else:
+                _draw_neobrutalist_background(screen, w, h)
+                self._render_ring(screen, s, pt)
             for wrestler in self.wrestlers.values():
                 if wrestler.fell:
                     self._render_fall(screen, wrestler, s, pt, now)
@@ -348,12 +365,59 @@ class SumoMinigame(BaseMinigame):
             for wrestler in alive:
                 self._render_trail(screen, wrestler, s, pt)
             for wrestler in alive:
-                self._render_wrestler(screen, wrestler, s, pt, now)
-            self._render_hud(screen, s, now)
-            self._render_sidebar(screen, s, pt)
+                self._render_wrestler(screen, wrestler, s, pt, now, sprites)
+            self._render_hud(screen, s, now, sprites)
+            self._render_sidebar(screen, s, pt, sprites)
+
+    def _ring_state(self, s: float) -> tuple[int, bool]:
+        """Radio del ring en píxeles y si las franjas de aviso están en la fase encendida."""
+        radius = int(self.ring_radius * s)
+        shrinking = self.elapsed >= SHRINK_START and self._decided_at is None
+        return radius, shrinking and int(self.elapsed * 6) % 2 == 0
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, s: float, pt) -> None:
+        """
+        El fondo (727 círculos) y el ring (cinco círculos y 48 trapecios) son lo más caro de dibujar
+        y solo cambian con el tamaño de la pantalla, el radio del ring (que encoge de a un píxel cada
+        pocos fotogramas desde los 30 s) y el parpadeo de sus franjas: se dibujan una vez por valor y
+        se copian de una vez. Los luchadores y el marcador se dibujan encima, como antes.
+        """
+        on_display = pygame.display.get_surface() is not None
+        key = (w, h)
+        if self._backdrop is None or self._backdrop_key != key:
+            backdrop = pygame.Surface((w, h))
+            if on_display:
+                backdrop = backdrop.convert()
+            _draw_neobrutalist_background(backdrop, w, h)
+            self._backdrop, self._backdrop_key = backdrop, key
+            self._scene = None
+        radius, lit = self._ring_state(s)
+        if radius < 2:  # sin ring no hay franjas que parpadeen
+            radius, lit = 0, False
+        if self._scene is None:
+            self._scene = self._backdrop.copy()
+            self._scene_state = (0, False)
+        old_radius, old_lit = self._scene_state
+        if (radius, lit) != self._scene_state:
+            if radius >= 2 and radius == old_radius:
+                # Solo cambió el parpadeo: las franjas y el borde se repintan encima, cubriendo
+                # exactamente los mismos píxeles.
+                self._render_ring_edge(self._scene, s, pt)
+            else:
+                if old_radius >= 2:
+                    # El ring viejo solo ocupaba su caja: se restaura el fondo de ahí, no de todo.
+                    cx, cy = pt(*CENTER)
+                    m = int(4 * s) + 4
+                    box = pygame.Rect(cx - old_radius - m, cy - old_radius - m,
+                                      2 * (old_radius + m), 2 * (old_radius + m) + int(14 * s))
+                    box = box.clip(self._scene.get_rect())
+                    self._scene.blit(self._backdrop, box.topleft, box)
+                self._render_ring(self._scene, s, pt)
+            self._scene_state = (radius, lit)
+        screen.blit(self._scene, (0, 0))
 
     def _render_ring(self, screen, s, pt) -> None:
-        radius = int(self.ring_radius * s)
+        radius, _ = self._ring_state(s)
         if radius < 2:
             return
         cx, cy = pt(*CENTER)
@@ -363,10 +427,14 @@ class SumoMinigame(BaseMinigame):
         pygame.draw.circle(screen, RING_COLOR, (cx, cy), radius)
         pygame.draw.circle(screen, RING_INNER_COLOR, (cx, cy), int(radius * 0.6))
         pygame.draw.circle(screen, CARD_WHITE, (cx, cy), int(radius * 0.6), max(2, int(4 * s)))
+        self._render_ring_edge(screen, s, pt)
 
-        # Borde de advertencia a franjas; parpadea mientras el ring encoge.
-        shrinking = self.elapsed >= SHRINK_START and self._decided_at is None
-        lit = shrinking and int(self.elapsed * 6) % 2 == 0
+    def _render_ring_edge(self, screen, s, pt) -> None:
+        """Borde de advertencia a franjas (parpadea mientras el ring encoge) y contorno."""
+        radius, lit = self._ring_state(s)
+        if radius < 2:
+            return
+        cx, cy = pt(*CENTER)
         colors = (ACCENT_CORAL, CARD_WHITE) if lit else (ACCENT_YELLOW, INK_DARK)
         width = min(radius, int(16 * s))
         segments = 48
@@ -389,26 +457,93 @@ class SumoMinigame(BaseMinigame):
                                (size + 1, size + 1), int(size * (0.5 + 0.5 * fresh)))
             screen.blit(ghost, ghost.get_rect(center=pt(x, y)))
 
-    def _render_wrestler(self, screen, w: Wrestler, s, pt, now) -> None:
+    def _render_wrestler(self, screen, w: Wrestler, s, pt, now, sprites: bool = False) -> None:
         cx, cy = pt(w.x, w.y)
-        player = w.player
+        if sprites:
+            sprite, dx, dy = self._wrestler_sprite(w, s, now)
+            if self._fits(screen, sprite, cx + dx, cy + dy):
+                screen.blit(sprite, (cx + dx, cy + dy))
+                return
+        self._draw_wrestler(screen, (cx, cy), w.player, self.planted(w), s, now)
+
+    @staticmethod
+    def _fits(screen: pygame.Surface, sprite: pygame.Surface, x: int, y: int) -> bool:
+        """
+        Los sprites solo valen si caben enteros en la pantalla: pygame recorta de otra manera las
+        primitivas que se salen (a veces cambia un píxel del borde), así que el sprite que asoma
+        se dibuja a mano.
+        """
+        w, h = sprite.get_size()
+        return x >= 0 and y >= 0 and x + w <= screen.get_width() and y + h <= screen.get_height()
+
+    def _draw_wrestler(self, surface, center, player: Player, planted: bool, s, now) -> None:
+        cx, cy = center
         size = int(PLAYER_RADIUS * s)
 
-        if self.planted(w):
+        if planted:
             # Base ancha y ancla: se ve que ahora pesa mucho.
-            pygame.draw.circle(screen, INK_DARK, (cx, cy), int(size * 1.55))
-            pygame.draw.circle(screen, ACCENT_MINT, (cx, cy), int(size * 1.55) - max(2, int(3 * s)))
+            pygame.draw.circle(surface, INK_DARK, (cx, cy), int(size * 1.55))
+            pygame.draw.circle(surface, ACCENT_MINT, (cx, cy), int(size * 1.55) - max(2, int(3 * s)))
             for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-                pygame.draw.line(screen, INK_DARK, (cx + dx * size, cy + dy * size),
+                pygame.draw.line(surface, INK_DARK, (cx + dx * size, cy + dy * size),
                                  (cx + dx * size * 1.45, cy + dy * size * 1.45), max(3, int(6 * s)))
-        draw_cute_avatar(screen, (cx, cy), size, color_hex=player.color,
+        draw_cute_avatar(surface, (cx, cy), size, color_hex=player.color,
                          shape=player.shape, is_pinging=False, t=now)
 
         name = self._font(int(12 * s)).render(player.name[:10], True, INK_DARK)
         tag = name.get_rect(midtop=(cx, cy + int(size * 1.3)))
-        pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(8 * s), int(2 * s)),
+        pygame.draw.rect(surface, CARD_WHITE, tag.inflate(int(8 * s), int(2 * s)),
                          border_radius=max(2, int(6 * s)))
-        screen.blit(name, tag)
+        surface.blit(name, tag)
+
+    def _new_sprite(self, size: tuple[int, int]) -> pygame.Surface:
+        sprite = pygame.Surface(size, pygame.SRCALPHA)
+        if pygame.display.get_surface() is not None:
+            sprite = sprite.convert_alpha()
+        return sprite
+
+    def _anchored_sprite(self, left: int, top: int, right: int, bottom: int, draw) -> tuple:
+        """
+        Dibuja con `draw(superficie, (left, top))` sobre un lienzo transparente con esos márgenes
+        alrededor del punto. Devuelve el sprite y su posición respecto al punto. Los márgenes se
+        calculan a mano (recortar con get_bounding_rect cuesta ~10 ms por sprite en la Pi).
+        """
+        canvas = self._new_sprite((left + right, top + bottom))
+        draw(canvas, (left, top))
+        return canvas, -left, -top
+
+    def _sprite(self, key: tuple, build):
+        """El sprite de ese estado, dibujado una sola vez (la caché se vacía al pasar de 200)."""
+        cached = self._sprites.get(key)
+        if cached is None:
+            if len(self._sprites) >= 200:
+                self._sprites.clear()
+            cached = self._sprites[key] = build()
+        return cached
+
+    def _wrestler_sprite(self, w: Wrestler, s: float, now: float) -> tuple:
+        """
+        Cada luchador (con su base si está plantado, el avatar y la placa del nombre) son una veintena
+        de primitivas, un texto y una tarjeta, y solo cambian al plantarse o al parpadear el avatar:
+        se dibujan una vez por estado.
+        """
+        player, planted = w.player, self.planted(w)
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = ("wrestler", s, player.name[:10], player.color, player.shape, planted, blinking)
+
+        def build():
+            size = int(PLAYER_RADIUS * s)
+            text_w, text_h = self._font(int(12 * s)).size(player.name[:10])
+            # Hasta dónde llegan la base (con las anclas) y el avatar (el más ancho, la estrella).
+            reach = max(int(size * 1.55), int(size * 1.45) + int(6 * s), int(max(10, size) * 1.12) + 3) + 6
+            wide = max(reach, text_w // 2 + int(4 * s) + 6)
+            below = max(reach, int(size * 1.3) + text_h + int(2 * s) + 6)
+            return self._anchored_sprite(
+                wide, reach, wide, below,
+                lambda surface, c: self._draw_wrestler(surface, c, player, planted, s, now),
+            )
+
+        return self._sprite(key, build)
 
     def _render_fall(self, screen, w: Wrestler, s, pt, now) -> None:
         """El eliminado sale despedido hacia fuera, girando y encogiendo."""
@@ -428,7 +563,7 @@ class SumoMinigame(BaseMinigame):
         draw_cute_avatar(screen, (cx, cy), max(3, size), color_hex=w.player.color,
                          shape=w.player.shape, is_pinging=False, t=now)
 
-    def _render_hud(self, screen, s, now) -> None:
+    def _render_hud(self, screen, s, now, sprites: bool = False) -> None:
         width = screen.get_width()
         wrestlers = list(self.wrestlers.values())
         count = max(1, len(wrestlers))
@@ -439,50 +574,128 @@ class SumoMinigame(BaseMinigame):
         for w in wrestlers:
             card = pygame.Rect(x, int(14 * s), card_w, card_h)
             x += card_w + gap
-            _draw_shadow_card(screen, card, fill=CARD_WHITE if w.alive else DOT_CREAM,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
-                             color_hex=w.player.color if w.alive else "#8D99AE",
-                             shape=w.player.shape, is_pinging=False, t=now)
-            text_x = card.x + int(46 * s)
-            text_w = card.right - text_x - int(8 * s)
-            name = self._font(int(13 * s)).render(w.player.name[:9], True, INK_DARK)
-            screen.blit(name, (text_x, card.y + int(8 * s)),
-                        pygame.Rect(0, 0, text_w, name.get_height()))
-            if not w.alive:
-                out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
-                screen.blit(out, (text_x, card.y + int(36 * s)))
+            if not sprites:
+                self._draw_card(screen, card, w, s, now, only_full=False)
                 continue
-            # Recargas de la embestida (A) y de plantarse (B).
-            for row, (letter, ready_at, cooldown) in enumerate((
-                ("A", w.charge_ready_at, CHARGE_COOLDOWN),
-                ("B", w.plant_ready_at, PLANT_COOLDOWN),
-            )):
-                top = card.y + int((31 + 14 * row) * s)
-                label = self._font(int(8 * s)).render(letter, True, INK_DARK)
-                screen.blit(label, label.get_rect(midleft=(text_x, top + int(5 * s))))
-                bar = pygame.Rect(text_x + int(14 * s), top, text_w - int(14 * s), max(5, int(10 * s)))
-                charge = 1.0 - min(1.0, max(0.0, ready_at - self.elapsed) / cooldown)
-                fill = bar.copy()
-                fill.width = int(bar.width * charge)
-                pygame.draw.rect(screen, GHOST_COLOR, bar)
-                pygame.draw.rect(screen, ACCENT_MINT if charge >= 1.0 else ACCENT_YELLOW, fill)
-                pygame.draw.rect(screen, INK_DARK, bar, max(1, int(2 * s)))
+            sprite, dx, dy = self._card_sprite(w, s, card_w, card_h, now)
+            if not self._fits(screen, sprite, card.x + dx, card.y + dy):
+                self._draw_card(screen, card, w, s, now, only_full=False)
+                continue
+            screen.blit(sprite, (card.x + dx, card.y + dy))
+            if w.alive:
+                # Los medidores en recarga cambian en cada fotograma: se dibujan encima.
+                for row, ready in enumerate(self._gauges_ready(w)):
+                    if not ready:
+                        self._draw_gauge(screen, card, w, row, s)
 
-    def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill) -> None:
+    def _gauges_ready(self, w: Wrestler) -> tuple[bool, bool]:
+        return (self._gauge_charge(w.charge_ready_at, CHARGE_COOLDOWN) >= 1.0,
+                self._gauge_charge(w.plant_ready_at, PLANT_COOLDOWN) >= 1.0)
+
+    def _gauge_charge(self, ready_at: float, cooldown: float) -> float:
+        return 1.0 - min(1.0, max(0.0, ready_at - self.elapsed) / cooldown)
+
+    def _card_sprite(self, w: Wrestler, s: float, card_w: int, card_h: int, now: float) -> tuple:
+        """
+        La tarjeta (marco, avatar, nombre, rótulos y medidores llenos) solo cambia al caer el jugador,
+        al parpadear el avatar o al llenarse un medidor: se dibuja una vez por estado. Cuatro tarjetas
+        cuestan ~7 ms por fotograma en la Raspberry Pi 3B+.
+        """
+        player = w.player
+        ready = self._gauges_ready(w) if w.alive else (False, False)
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = ("card", s, card_w, card_h, player.name[:9], player.color, player.shape,
+               w.alive, ready, blinking)
+
+        def build():
+            # La sombra cae hacia abajo y a la derecha; «FUERA» puede asomar si la tarjeta es estrecha.
+            shadow = max(2, int(3 * s)) + 6
+            return self._anchored_sprite(
+                6, 6, card_w + shadow + int(30 * s), card_h + shadow,
+                lambda surface, origin: self._draw_card(
+                    surface, pygame.Rect(origin[0], origin[1], card_w, card_h), w, s, now,
+                    only_full=True, ready=ready),
+            )
+
+        return self._sprite(key, build)
+
+    def _draw_card(self, surface, card: pygame.Rect, w: Wrestler, s, now,
+                   only_full: bool, ready: tuple[bool, bool] = (False, False)) -> None:
+        """
+        La tarjeta de un jugador. Con `only_full` (el sprite) los medidores se dibujan solo si están
+        llenos (`ready`), y el resto se dibuja a mano en cada fotograma.
+        """
+        _draw_shadow_card(surface, card, fill=CARD_WHITE if w.alive else DOT_CREAM,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+        draw_cute_avatar(surface, (card.x + int(24 * s), card.centery), int(15 * s),
+                         color_hex=w.player.color if w.alive else "#8D99AE",
+                         shape=w.player.shape, is_pinging=False, t=now)
+        text_x = card.x + int(46 * s)
+        text_w = card.right - text_x - int(8 * s)
+        name = self._font(int(13 * s)).render(w.player.name[:9], True, INK_DARK)
+        surface.blit(name, (text_x, card.y + int(8 * s)),
+                     pygame.Rect(0, 0, text_w, name.get_height()))
+        if not w.alive:
+            out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
+            surface.blit(out, (text_x, card.y + int(36 * s)))
+            return
+        # Recargas de la embestida (A) y de plantarse (B).
+        for row, letter in enumerate("AB"):
+            top = card.y + int((31 + 14 * row) * s)
+            label = self._font(int(8 * s)).render(letter, True, INK_DARK)
+            surface.blit(label, label.get_rect(midleft=(text_x, top + int(5 * s))))
+            if not only_full or ready[row]:
+                self._draw_gauge(surface, card, w, row, s)
+
+    def _draw_gauge(self, surface, card: pygame.Rect, w: Wrestler, row: int, s) -> None:
+        text_x = card.x + int(46 * s)
+        text_w = card.right - text_x - int(8 * s)
+        ready_at, cooldown = ((w.charge_ready_at, CHARGE_COOLDOWN), (w.plant_ready_at, PLANT_COOLDOWN))[row]
+        top = card.y + int((31 + 14 * row) * s)
+        bar = pygame.Rect(text_x + int(14 * s), top, text_w - int(14 * s), max(5, int(10 * s)))
+        charge = self._gauge_charge(ready_at, cooldown)
+        fill = bar.copy()
+        fill.width = int(bar.width * charge)
+        pygame.draw.rect(surface, GHOST_COLOR, bar)
+        pygame.draw.rect(surface, ACCENT_MINT if charge >= 1.0 else ACCENT_YELLOW, fill)
+        pygame.draw.rect(surface, INK_DARK, bar, max(1, int(2 * s)))
+
+    def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill,
+              sprites: bool = False) -> None:
+        if not sprites:
+            self._draw_pill(screen, text, center, size, s, fill)
+            return
+        key = ("pill", s, text, size, fill)
+
+        def build():
+            text_w, text_h = self._font(size).size(text)
+            hx, hy = text_w // 2 + int(9 * s) + 6, text_h // 2 + int(6 * s) + 6
+            shadow = max(2, int(3 * s)) + 6
+            return self._anchored_sprite(
+                hx, hy, hx + shadow, hy + shadow,
+                lambda surface, c: self._draw_pill(surface, text, c, size, s, fill),
+            )
+
+        sprite, dx, dy = self._sprite(key, build)
+        if self._fits(screen, sprite, center[0] + dx, center[1] + dy):
+            screen.blit(sprite, (center[0] + dx, center[1] + dy))
+        else:
+            self._draw_pill(screen, text, center, size, s, fill)
+
+    def _draw_pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill) -> None:
         surf = self._font(size).render(text, True, INK_DARK)
         box = surf.get_rect(center=center).inflate(int(18 * s), int(12 * s))
         _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
                           shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
         screen.blit(surf, surf.get_rect(center=center))
 
-    def _render_sidebar(self, screen, s, pt) -> None:
-        self._pill(screen, f"Quedan {len(self._alive())}", pt(130, 140), int(18 * s), s, CARD_WHITE)
+    def _render_sidebar(self, screen, s, pt, sprites: bool = False) -> None:
+        self._pill(screen, f"Quedan {len(self._alive())}", pt(130, 140), int(18 * s), s, CARD_WHITE, sprites)
         left = SHRINK_START - self.elapsed
         if left > 0:
-            self._pill(screen, f"Encoge en {math.ceil(left)}", pt(130, 190), int(16 * s), s, CARD_WHITE)
+            self._pill(screen, f"Encoge en {math.ceil(left)}", pt(130, 190), int(16 * s), s, CARD_WHITE, sprites)
         else:
-            self._pill(screen, "¡El ring encoge!", pt(130, 190), int(16 * s), s, ACCENT_CORAL)
-        self._pill(screen, "[A] Embestir", pt(1150, 140), int(16 * s), s, CARD_WHITE)
-        self._pill(screen, "[B] Plantarse", pt(1150, 190), int(16 * s), s, CARD_WHITE)
+            self._pill(screen, "¡El ring encoge!", pt(130, 190), int(16 * s), s, ACCENT_CORAL, sprites)
+        self._pill(screen, "[A] Embestir", pt(1150, 140), int(16 * s), s, CARD_WHITE, sprites)
+        self._pill(screen, "[B] Plantarse", pt(1150, 190), int(16 * s), s, CARD_WHITE, sprites)
