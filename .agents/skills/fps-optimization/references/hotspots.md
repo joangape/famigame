@@ -103,6 +103,9 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
   for 4 cards and 3 pills, pixel-identical. The same trick for **moving** entities (avatar
   + shadow + name tag keyed by size) was slower: every new size (jump, fall) builds a
   sprite, and a few primitive calls per entity are cheaper than an alpha blit plus misses.
+  With a **fixed** size (tank avatars in tank_battle, keyed by colour, shape, radius and blink) the
+  sprite does pay: -0.8 ms for 4 tanks. A `min`/`max`-free rewrite of the tank collision code
+  saved only 0.3 ms (4 players) / 0.7 ms (8): not worth the physics risk.
 
 - Per-pixel-alpha layers for **scattered** effects (smoke particles in firefighters: a full-screen
   `SRCALPHA` layer, ~19 ms of 43 ms render on the Pi): group the particles by overlapping

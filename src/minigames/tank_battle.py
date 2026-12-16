@@ -171,6 +171,16 @@ class TankBattleMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Capa ya dibujada con el fondo, la arena y las paredes (ver render). Se puede apagar
+        # para compararla píxel a píxel con el dibujado completo
+        # (tests/test_tank_battle_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene_layer: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        # Tarjetas del marcador ya dibujadas, por (tamaño, jugador, vida, estado de los ojos).
+        self._hud_cards: dict[tuple, pygame.Surface] = {}
+        # Avatares de los tanques (su tamaño no cambia), por (color, forma, radio, ojos).
+        self._avatars: dict[tuple, tuple[pygame.Surface, int]] = {}
         super().__init__(
             info=info,
             players=players or [],
@@ -454,10 +464,10 @@ class TankBattleMinigame(BaseMinigame):
                 left, top = pt(r.left, r.top)
                 return pygame.Rect(left, top, math.ceil(r.width * s), math.ceil(r.height * s))
 
-            _draw_neobrutalist_background(screen, w, h)
-            _draw_shadow_card(screen, rect(ARENA), fill=(236, 230, 214), radius=int(10 * s),
-                              shadow_offset=int(8 * s), border_width=max(3, int(5 * s)))
-            self._render_walls(screen, s, rect)
+            if self.scene_cache_enabled:
+                screen.blit(self._scene(w, h, s, rect), (0, 0))
+            else:
+                self._draw_scene(screen, w, h, s, rect)
             for tank in self.tanks.values():
                 if not tank.alive:
                     self._render_tank(screen, tank, s, pt, now)
@@ -466,6 +476,28 @@ class TankBattleMinigame(BaseMinigame):
                     self._render_tank(screen, tank, s, pt, now)
             self._render_shots(screen, s, pt)
             self._render_hud(screen, s, now)
+
+    def _draw_scene(self, screen: pygame.Surface, w: int, h: int, s: float, rect) -> None:
+        """Lo que no cambia durante la partida: fondo, arena y paredes."""
+        _draw_neobrutalist_background(screen, w, h)
+        _draw_shadow_card(screen, rect(ARENA), fill=(236, 230, 214), radius=int(10 * s),
+                          shadow_offset=int(8 * s), border_width=max(3, int(5 * s)))
+        self._render_walls(screen, s, rect)
+
+    def _scene(self, w: int, h: int, s: float, rect) -> pygame.Surface:
+        """
+        El fondo de puntos (727 círculos), la arena y las paredes solo cambian con el tamaño de
+        pantalla o el mapa: se dibujan una vez. Dibujarlos cada fotograma cuesta ~20 ms en la
+        Raspberry Pi 3B+ y copiarlos ya hechos, ~7 ms.
+        """
+        key = (w, h, frozenset(self.walls))
+        if self._scene_layer is None or self._scene_key != key:
+            layer = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                layer = layer.convert()
+            self._draw_scene(layer, w, h, s, rect)
+            self._scene_layer, self._scene_key = layer, key
+        return self._scene_layer
 
     def _render_walls(self, screen, s, rect) -> None:
         line = max(2, int(3 * s))
@@ -514,13 +546,36 @@ class TankBattleMinigame(BaseMinigame):
         pygame.draw.line(screen, color, (cx, cy), barrel_end, max(2, int(4 * s)))
 
         if tank.alive:
-            draw_cute_avatar(screen, (cx, cy), int(10 * s), color_hex=tank.player.color,
-                             shape=tank.player.shape, is_pinging=False, t=now)
+            if self.scene_cache_enabled:
+                self._blit_avatar(screen, cx, cy, int(10 * s), tank.player, now)
+            else:
+                draw_cute_avatar(screen, (cx, cy), int(10 * s), color_hex=tank.player.color,
+                                 shape=tank.player.shape, is_pinging=False, t=now)
             self._render_health(screen, tank, s, cx, cy)
         else:
             x = int(9 * s)
             pygame.draw.line(screen, ACCENT_CORAL, (cx - x, cy - x), (cx + x, cy + x), max(2, int(4 * s)))
             pygame.draw.line(screen, ACCENT_CORAL, (cx - x, cy + x), (cx + x, cy - x), max(2, int(4 * s)))
+
+    def _blit_avatar(self, screen, cx: int, cy: int, radius: int, player: Player, now: float) -> None:
+        """
+        El avatar del tanque se dibuja con una decena de primitivas y su aspecto solo cambia al
+        parpadear: se dibuja una vez en un sprite y se copia (unos 1,5 ms menos con cuatro
+        tanques en la Raspberry Pi 3B+).
+        """
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = (player.color, player.shape, radius, blinking)
+        cached = self._avatars.get(key)
+        if cached is None:
+            half = 2 * max(10, radius)
+            sprite = pygame.Surface((2 * half, 2 * half), pygame.SRCALPHA)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            draw_cute_avatar(sprite, (half, half), radius, color_hex=player.color,
+                             shape=player.shape, is_pinging=False, t=now)
+            cached = self._avatars[key] = (sprite, half)
+        sprite, half = cached
+        screen.blit(sprite, (cx - half, cy - half))
 
     def _render_health(self, screen, tank: Tank, s, cx, cy) -> None:
         bar = pygame.Rect(0, 0, int(44 * s), max(4, int(7 * s)))
@@ -561,21 +616,48 @@ class TankBattleMinigame(BaseMinigame):
         for tank in tanks:
             card = pygame.Rect(x, int(18 * s), card_w, card_h)
             x += card_w + gap
-            _draw_shadow_card(screen, card, fill=CARD_WHITE if tank.alive else DOT_CREAM,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
-                             color_hex=tank.player.color if tank.alive else "#8D99AE",
-                             shape=tank.player.shape, is_pinging=False, t=now)
-            name = self._font(int(13 * s)).render(tank.player.name[:9], True, INK_DARK)
-            screen.blit(name, (card.x + int(46 * s), card.y + int(8 * s)),
-                        pygame.Rect(0, 0, card.right - card.x - int(54 * s), name.get_height()))
-            pips = pygame.Rect(card.x + int(46 * s), card.bottom - int(20 * s),
-                               card.right - card.x - int(56 * s), int(10 * s))
-            pip_w = pips.width / MAX_HEALTH
-            for i in range(MAX_HEALTH):
-                pip = pygame.Rect(int(pips.x + i * pip_w), pips.y, max(1, int(pip_w) - 1), pips.height)
-                pygame.draw.rect(screen, ACCENT_CORAL if i < tank.health else (220, 220, 226), pip)
-            if not tank.alive:
-                out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
-                screen.blit(out, out.get_rect(midright=(card.right - int(8 * s), card.y + int(16 * s))))
+            if self.scene_cache_enabled:
+                screen.blit(self._hud_card(tank, s, card_w, card_h, now), card.topleft)
+            else:
+                self._draw_hud_card(screen, card, tank, s, now)
+
+    def _hud_card(self, tank: Tank, s: float, card_w: int, card_h: int, now: float) -> pygame.Surface:
+        """
+        La tarjeta (marco, sombra, avatar, nombre y vida) solo cambia cuando cambia la vida del
+        tanque o parpadea el avatar: se dibuja una vez por estado en un sprite con transparencia.
+        Dibujarlas cada fotograma cuesta ~4 ms con cuatro jugadores en la Raspberry Pi 3B+.
+        """
+        blinking = (now % 3.6) > 3.45  # el mismo criterio que draw_cute_avatar
+        key = (s, card_w, card_h, tank.player.name, tank.player.color, tank.player.shape,
+               tank.alive, tank.health, blinking)
+        sprite = self._hud_cards.get(key)
+        if sprite is None:
+            if len(self._hud_cards) >= 200:
+                self._hud_cards.clear()
+            shadow = max(2, int(3 * s))
+            sprite = pygame.Surface((card_w + shadow, card_h + shadow), pygame.SRCALPHA)
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            self._draw_hud_card(sprite, pygame.Rect(0, 0, card_w, card_h), tank, s, now)
+            self._hud_cards[key] = sprite
+        return sprite
+
+    def _draw_hud_card(self, screen, card: pygame.Rect, tank: Tank, s: float, now: float) -> None:
+        _draw_shadow_card(screen, card, fill=CARD_WHITE if tank.alive else DOT_CREAM,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+        draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
+                         color_hex=tank.player.color if tank.alive else "#8D99AE",
+                         shape=tank.player.shape, is_pinging=False, t=now)
+        name = self._font(int(13 * s)).render(tank.player.name[:9], True, INK_DARK)
+        screen.blit(name, (card.x + int(46 * s), card.y + int(8 * s)),
+                    pygame.Rect(0, 0, card.right - card.x - int(54 * s), name.get_height()))
+        pips = pygame.Rect(card.x + int(46 * s), card.bottom - int(20 * s),
+                           card.right - card.x - int(56 * s), int(10 * s))
+        pip_w = pips.width / MAX_HEALTH
+        for i in range(MAX_HEALTH):
+            pip = pygame.Rect(int(pips.x + i * pip_w), pips.y, max(1, int(pip_w) - 1), pips.height)
+            pygame.draw.rect(screen, ACCENT_CORAL if i < tank.health else (220, 220, 226), pip)
+        if not tank.alive:
+            out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
+            screen.blit(out, out.get_rect(midright=(card.right - int(8 * s), card.y + int(16 * s))))
