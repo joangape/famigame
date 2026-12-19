@@ -392,6 +392,10 @@ class MovingDayMinigame(BaseMinigame):
         self._fonts: dict[int, pygame.font.Font] = {}
         self._rng = rng or random.Random()
         self._background: tuple[tuple, pygame.Surface] | None = None
+        # False dibuja como antes de optimizar (referencia de las pruebas de píxeles).
+        self.scene_cache_enabled: bool = True
+        self._hud_cards: dict[tuple, pygame.Surface | None] = {}
+        self._texts: dict[tuple, pygame.Surface] = {}
         super().__init__(
             info=info,
             players=players or [],
@@ -788,6 +792,7 @@ class MovingDayMinigame(BaseMinigame):
 
     def _keep_off_walls(self, m: Mover) -> None:
         for _ in range(2):
+            x0, y0 = m.x, m.y
             for left, top in list(_walls_near(self.house, m.x, m.y, PLAYER_RADIUS)):
                 dx, dy = _push_out(m.x, m.y, PLAYER_RADIUS, left, top, left + CELL, top + CELL)
                 m.x += dx
@@ -796,6 +801,8 @@ class MovingDayMinigame(BaseMinigame):
                     m.vx = 0.0
                 if dy * m.vy < 0:
                     m.vy = 0.0
+            if m.x == x0 and m.y == y0:
+                break  # nada le ha empujado: la segunda vuelta repetiría lo mismo
 
     # ------------------------------------------------------------------ entrega
 
@@ -1070,10 +1077,43 @@ class MovingDayMinigame(BaseMinigame):
         if total > 0.0:
             static_force, _ = self.thresholds()
             length = (20 + 50 * min(1.5, total / static_force)) * s
-            layer = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
             color = (*(ACCENT_MINT if total > static_force else CARD_WHITE), 170)
+            if self.scene_cache_enabled and self._arrow_on_small_layer(
+                    screen, center, (fx / total, fy / total), length, color, max(4, int(10 * s))):
+                return
+            layer = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
             self._arrow(layer, center, (fx / total, fy / total), length, color, max(4, int(10 * s)))
             screen.blit(layer, (0, 0))
+
+    def _arrow_on_small_layer(self, screen, start, direction, length, color, width) -> bool:
+        """
+        La flecha tenue en una capa del tamaño de la flecha, no de la pantalla (una capa
+        SRCALPHA de 1280x720 cuesta ~20 ms en la Pi). Los puntos se calculan igual que en
+        `_arrow` y solo se desplazan en enteros, así que los píxeles son los mismos.
+        """
+        dx, dy = direction
+        end = (start[0] + dx * length, start[1] + dy * length)
+        head = max(6.0, width * 2.5)
+        tip = (end[0] + dx * head, end[1] + dy * head)
+        wing_a = (end[0] - dy * head * 0.8, end[1] + dx * head * 0.8)
+        wing_b = (end[0] + dy * head * 0.8, end[1] - dx * head * 0.8)
+        xs = (start[0], end[0], tip[0], wing_a[0], wing_b[0])
+        ys = (start[1], end[1], tip[1], wing_a[1], wing_b[1])
+        margin = int(width) + 3
+        left, top = int(min(xs)) - margin, int(min(ys)) - margin
+        right, bottom = int(max(xs)) + margin + 1, int(max(ys)) + margin + 1
+        sw, sh = screen.get_size()
+        if left < 0 or top < 0 or right > sw or bottom > sh:
+            return False  # la flecha se sale: pygame recorta distinto, se dibuja a mano
+        layer = pygame.Surface((right - left, bottom - top), pygame.SRCALPHA)
+
+        def shift(p):
+            return (p[0] - left, p[1] - top)
+
+        pygame.draw.line(layer, color, shift(start), shift(end), width)
+        pygame.draw.polygon(layer, color, [shift(tip), shift(wing_a), shift(wing_b)])
+        screen.blit(layer, (left, top))
+        return True
 
     def _render_heavy(self, screen, s, pt) -> None:
         center = pt(self.piece.x, self.piece.y - 104)
@@ -1084,43 +1124,118 @@ class MovingDayMinigame(BaseMinigame):
         screen.blit(text, text.get_rect(center=bubble.center))
 
     def _render_hud(self, screen, s, pt) -> None:
-        def panel(x, y, width, height, fill) -> pygame.Rect:
-            r = pygame.Rect(pt(x, y), (int(width * s), int(height * s)))
-            _draw_shadow_card(screen, r, fill=fill, radius=int(16 * s),
-                              shadow_offset=int(5 * s), border_width=max(2, int(4 * s)))
-            return r
+        cached = self.scene_cache_enabled
 
-        def text(value, size, center) -> None:
-            surf = self._font(int(size * s)).render(value, True, INK_DARK)
-            screen.blit(surf, surf.get_rect(center=center))
+        def card(x, y, width, height, fill, texts, bar=None) -> None:
+            """
+            Una tarjeta del marcador con sus textos y, si lleva, la barra de progreso.
+            `texts`: (texto, tamaño, centro como (fracción en x, desplazamiento en y)); el
+            centro en y es `y + desplazamiento` y el de x el centro de la tarjeta.
+            """
+            r = pygame.Rect(pt(x, y), (int(width * s), int(height * s)))
+            placed = [(value, size, (r.centerx, r.y + dy) if dy is not None else r.center)
+                      for value, size, dy in texts]
+            if not (cached and self._hud_sprite(screen, s, r, fill, placed, bar)):
+                self._draw_hud_card(screen, s, r, fill, placed, bar, 0, 0)
 
         left = TIME_LIMIT - self.elapsed
-        clock = panel(510, 22, 150, 70, ACCENT_CORAL if left <= 15 else CARD_WHITE)
         seconds = max(0, math.ceil(left))
-        text(f"{seconds // 60}:{seconds % 60:02d}", 38, clock.center)
-        bumps = panel(680, 22, 150, 70, CARD_WHITE)
-        text(f"Golpes: {self.bumps}", 22, bumps.center)
+        card(510, 22, 150, 70, ACCENT_CORAL if left <= 15 else CARD_WHITE,
+             [(f"{seconds // 60}:{seconds % 60:02d}", 38, None)])
+        card(680, 22, 150, 70, CARD_WHITE, [(f"Golpes: {self.bumps}", 22, None)])
+        card(40, 22, 440, 70, CARD_WHITE,
+             [("LA MUDANZA", 26, int(24 * s)), (self.house.name, 16, int(52 * s))])
 
-        title = panel(40, 22, 440, 70, CARD_WHITE)
-        text("LA MUDANZA", 26, (title.centerx, title.y + int(24 * s)))
-        text(self.house.name, 16, (title.centerx, title.y + int(52 * s)))
-
-        way = panel(850, 22, 390, 70, CARD_WHITE)
         goal = "Sofá al camión" if not self.delivered else "Ahora, la estantería"
         value = self.progress
         if self.piece.kind == "shelf":
             value = max(0.0, min(1.0, 1.0 - self.remaining_distance(self.piece.x, self.piece.y)
                                  / self._initial_distance))
-        text(goal, 18, (way.centerx, way.y + int(22 * s)))
-        bar = pygame.Rect(way.x + int(24 * s), way.y + int(40 * s), way.width - int(48 * s), int(18 * s))
-        pygame.draw.rect(screen, (240, 232, 220), bar, border_radius=bar.height // 2)
-        if value > 0.0:
-            fill = pygame.Rect(bar.x, bar.y, max(bar.height, int(bar.width * value)), bar.height)
-            pygame.draw.rect(screen, ACCENT_MINT, fill, border_radius=bar.height // 2)
-        pygame.draw.rect(screen, INK_DARK, bar, width=max(1, int(2 * s)), border_radius=bar.height // 2)
+        card(850, 22, 390, 70, CARD_WHITE, [(goal, 18, int(22 * s))], bar=value)
 
         hint = "Mantén [A] junto a un asa y empujad todos hacia el mismo lado"
-        text(hint, 17, pt(640, 118))
+        center = pt(640, 118)
+        surf = self._text(hint, int(17 * s))
+        screen.blit(surf, surf.get_rect(center=center))
+
+    def _text(self, value: str, size: int) -> pygame.Surface:
+        """Texto de la interfaz (INK_DARK): se vuelve a dibujar tal cual casi todos los fotogramas."""
+        if not self.scene_cache_enabled:
+            return self._font(size).render(value, True, INK_DARK)
+        key = (value, max(10, size))
+        surf = self._texts.get(key)
+        if surf is None:
+            if len(self._texts) >= 256:
+                self._texts.clear()
+            surf = self._texts[key] = self._font(size).render(value, True, INK_DARK)
+        return surf
+
+    def _draw_hud_card(self, surface, s, r, fill, placed, bar, ox, oy) -> None:
+        """La tarjeta de la interfaz tal como se dibuja a mano; (ox, oy) la desplaza en un lienzo."""
+        r = r.move(-ox, -oy)
+        _draw_shadow_card(surface, r, fill=fill, radius=int(16 * s),
+                          shadow_offset=int(5 * s), border_width=max(2, int(4 * s)))
+        for value, size, center in placed:
+            surf = self._font(int(size * s)).render(value, True, INK_DARK)
+            surface.blit(surf, surf.get_rect(center=(center[0] - ox, center[1] - oy)))
+        if bar is not None:
+            track = pygame.Rect(r.x + int(24 * s), r.y + int(40 * s), r.width - int(48 * s), int(18 * s))
+            pygame.draw.rect(surface, (240, 232, 220), track, border_radius=track.height // 2)
+            if bar > 0.0:
+                fill_rect = pygame.Rect(track.x, track.y, max(track.height, int(track.width * bar)), track.height)
+                pygame.draw.rect(surface, ACCENT_MINT, fill_rect, border_radius=track.height // 2)
+            pygame.draw.rect(surface, INK_DARK, track, width=max(1, int(2 * s)),
+                             border_radius=track.height // 2)
+
+    def _hud_sprite(self, screen, s, r, fill, placed, bar) -> bool:
+        """
+        Pega la tarjeta como un sprite (tarjeta, sombra, textos y barra en un lienzo con alfa)
+        en vez de dibujarla con cuatro primitivas y varios textos. Solo cambia con lo que
+        muestra; la barra, con los píxeles que mide el relleno. Devuelve False si hay que
+        dibujarla a mano: si no cabe entera en la pantalla (pygame recorta distinto) o si
+        algún texto no cae dentro de la parte opaca de la tarjeta (el suavizado del texto sobre
+        un fondo transparente saldría distinto).
+        """
+        shadow = int(5 * s)
+        sw, sh = screen.get_size()
+        if r.left < 0 or r.top < 0 or r.right + shadow > sw or r.bottom + shadow > sh:
+            return False
+        fill_width = None
+        if bar is not None:
+            track_width = r.width - int(48 * s)
+            fill_width = max(int(18 * s), int(track_width * bar)) if bar > 0.0 else 0
+        key = (s, r.size, fill, tuple((v, z, (c[0] - r.x, c[1] - r.y)) for v, z, c in placed), fill_width)
+        if key in self._hud_cards:
+            sprite = self._hud_cards[key]
+        else:
+            if len(self._hud_cards) >= 256:
+                self._hud_cards.clear()
+            sprite = None
+            if self._texts_inside(s, r, placed):
+                sprite = pygame.Surface((r.width + shadow, r.height + shadow), pygame.SRCALPHA)
+                self._draw_hud_card(sprite, s, r, fill, placed, bar, r.x, r.y)
+            self._hud_cards[key] = sprite
+        if sprite is None:
+            return False
+        screen.blit(sprite, r.topleft)
+        return True
+
+    def _texts_inside(self, s, r, placed) -> bool:
+        """Si cada texto cae por completo dentro de la tarjeta redondeada (con 2 píxeles de margen)."""
+        radius = int(16 * s)
+        for value, size, center in placed:
+            width, height = self._font(int(size * s)).size(value)
+            box = pygame.Rect(0, 0, width, height)
+            box.center = center
+            if not r.contains(box):
+                return False
+            for cx, cy in ((box.left, box.top), (box.right, box.top), (box.left, box.bottom), (box.right, box.bottom)):
+                # Esquina redondeada más cercana: el punto debe quedar dentro del círculo.
+                ex = min(max(cx, r.left + radius), r.right - radius)
+                ey = min(max(cy, r.top + radius), r.bottom - radius)
+                if math.hypot(cx - ex, cy - ey) > radius - 2:
+                    return False
+        return True
 
     def _render_banner(self, screen, s, pt, title: str, subtitle: str) -> None:
         card = pygame.Rect(0, 0, int(620 * s), int(120 * s))
