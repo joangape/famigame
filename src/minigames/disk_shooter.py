@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import math
 import random
 import threading
@@ -16,6 +17,7 @@ from src.host_ui import (
     DOT_CREAM,
     INK_DARK,
     _draw_shadow_card,
+    _star_points,
     draw_cute_avatar,
     get_scale_factor,
     hex_to_rgb,
@@ -62,6 +64,38 @@ DISK_SHOOTER_INFO = MinigameInfo(
     controls_hint="Cruceta: Apuntar | [A]: Disparar",
     duration=MATCH_DURATION,
 )
+
+
+@functools.lru_cache(maxsize=512)
+def _avatar_translation_safe(shape: str, radius: int) -> bool:
+    """
+    Si el avatar se dibuja igual en un lienzo que en la pantalla, estén donde estén. La estrella y
+    la gota calculan los vértices con decimales y pygame los trunca: si un vértice cae a una
+    milmillonésima de un entero (radio múltiplo de 25: radio por 1,12 sale 28,000000000000004), el
+    truncado depende del error de redondeo de la suma con la posición del centro y el sprite pinta
+    distinto que a mano. Esos tamaños se dibujan a mano.
+    """
+    r = max(10, int(radius))
+    if shape == "star":
+        points = _star_points(0.0, 0.0, r * 1.12, r * 0.56, 5)
+    elif shape == "drop":
+        points = [(0.0, -r * 1.12)]
+        for i in range(17):
+            ang = -math.pi * 0.15 + (math.pi * 1.3 * i / 16)
+            points.append((math.cos(ang) * r * 0.92, r * 0.15 + math.sin(ang) * r * 0.85))
+    else:
+        return True
+    for point in points:
+        for v in point:
+            d = v - round(v)
+            if d != 0.0 and abs(d) < 1e-9 and not (round(v) == 0 and d > 0):
+                return False
+    return True
+
+
+def _avatar_half(radius: int) -> int:
+    """Medio lado del cuadrado que contiene el avatar (la figura más ancha sobresale 1,12 radios)."""
+    return int(max(10, radius) * 1.25) + 4
 
 
 @dataclass
@@ -118,6 +152,14 @@ class DiskShooterMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa y los sprites en caché; False dibuja todo a mano en cada fotograma y es
+        # la referencia con la que las pruebas comparan píxeles (tests/test_disk_shooter_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._hud_cards: dict[tuple, pygame.Surface | None] = {}
+        self._tags: dict[tuple, tuple[pygame.Surface, tuple[int, int]] | None] = {}
+        self._pills: dict[tuple, pygame.Surface | None] = {}
         super().__init__(
             info=info,
             players=players or [],
@@ -335,19 +377,41 @@ class DiskShooterMinigame(BaseMinigame):
         with self._lock:
             w, h = screen.get_size()
             scale = get_scale_factor(w, h)
-            _draw_neobrutalist_background(screen, w, h)
-            _draw_shadow_card(
-                screen,
-                self.arena_rect,
-                fill=CARD_WHITE,
-                radius=int(22 * scale),
-                shadow_offset=int(8 * scale),
-                border_width=int(5 * scale),
-            )
+            if self.scene_cache_enabled:
+                self._blit_scene(screen, w, h, scale)
+            else:
+                _draw_neobrutalist_background(screen, w, h)
+                self._draw_arena(screen, scale)
             self._render_discs(screen, scale)
             self._render_pops(screen, scale)
             self._render_crosshairs(screen, scale, now)
             self._render_hud(screen, scale, now)
+
+    def _draw_arena(self, screen: pygame.Surface, scale: float) -> None:
+        _draw_shadow_card(
+            screen,
+            self.arena_rect,
+            fill=CARD_WHITE,
+            radius=int(22 * scale),
+            shadow_offset=int(8 * scale),
+            border_width=int(5 * scale),
+        )
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, scale: float) -> None:
+        """
+        El fondo (727 círculos) y la tarjeta de la arena son lo primero que se dibuja y no cambian en
+        toda la partida: se dibujan una vez en una capa y se copian de una vez. Solo la rehace un
+        cambio de tamaño o de arena.
+        """
+        key = (w, h, tuple(self.arena_rect))
+        if self._scene is None or self._scene_key != key:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            _draw_neobrutalist_background(scene, w, h)
+            self._draw_arena(scene, scale)
+            self._scene, self._scene_key = scene, key
+        screen.blit(self._scene, (0, 0))
 
     def _render_discs(self, screen: pygame.Surface, scale: float) -> None:
         for disc in self.discs:
@@ -404,16 +468,70 @@ class DiskShooterMinigame(BaseMinigame):
             # Placa con la forma del jugador y su número.
             tag = pygame.Rect(0, 0, int(54 * scale), int(24 * scale))
             tag.midtop = (center[0], center[1] + int(r * 1.35) + int(2 * scale))
-            _draw_shadow_card(
-                screen, tag, fill=CARD_WHITE, radius=int(8 * scale),
-                shadow_offset=max(1, int(2 * scale)), border_width=max(1, int(2 * scale)),
-            )
-            draw_cute_avatar(
-                screen, (tag.x + int(14 * scale), tag.centery), int(9 * scale),
-                color_hex=c.player.color, shape=c.player.shape, is_pinging=False, t=now,
-            )
-            number = self._font(int(13 * scale)).render(str(c.player.number), True, INK_DARK)
-            screen.blit(number, number.get_rect(center=(tag.right - int(14 * scale), tag.centery)))
+            entry = self._tag_sprite(screen, c, tag, scale, now) if self.scene_cache_enabled else None
+            if entry is not None:
+                screen.blit(entry[0], (tag.x + entry[1][0], tag.y + entry[1][1]))
+            else:
+                self._draw_tag(screen, c, tag, scale, now)
+
+    def _draw_tag(self, surface: pygame.Surface, c: Crosshair, tag: pygame.Rect, scale: float,
+                  now: float) -> list[pygame.Rect]:
+        """La placa: tarjeta, avatar y número. Devuelve lo que ocupan el avatar y el número."""
+        _draw_shadow_card(
+            surface, tag, fill=CARD_WHITE, radius=int(8 * scale),
+            shadow_offset=max(1, int(2 * scale)), border_width=max(1, int(2 * scale)),
+        )
+        center = (tag.x + int(14 * scale), tag.centery)
+        draw_cute_avatar(
+            surface, center, int(9 * scale),
+            color_hex=c.player.color, shape=c.player.shape, is_pinging=False, t=now,
+        )
+        half = _avatar_half(int(9 * scale))
+        number = self._font(int(13 * scale)).render(str(c.player.number), True, INK_DARK)
+        number_rect = number.get_rect(center=(tag.right - int(14 * scale), tag.centery))
+        surface.blit(number, number_rect)
+        return [pygame.Rect(center[0] - half, center[1] - half, 2 * half, 2 * half), number_rect]
+
+    def _tag_sprite(self, screen: pygame.Surface, c: Crosshair, tag: pygame.Rect, scale: float,
+                    now: float) -> tuple[pygame.Surface, tuple[int, int]] | None:
+        """
+        La placa como sprite y dónde cae su esquina respecto a la de la tarjeta: solo cambia con el
+        jugador, el tamaño y el parpadeo del avatar. El avatar se sale de la tarjeta (es más alto), así
+        que el lienzo abarca tarjeta, sombra y avatar. Se pega solo si cabe entero en la pantalla
+        (pygame recorta distinto lo que se sale), si el número cabe dentro de la tarjeta (el texto
+        suavizado sobre fondo transparente saldría distinto) y si el avatar se dibuja igual en
+        cualquier posición; si no, None y se dibuja a mano.
+        """
+        if not _avatar_translation_safe(c.player.shape, int(9 * scale)):
+            return None
+        blinking = (now % 3.6) > 3.45
+        player = c.player
+        key = (scale, tag.size, player.id, player.color, player.shape, player.number, blinking)
+        if key not in self._tags:
+            if len(self._tags) >= 96:
+                self._tags.clear()
+            shadow = max(1, int(2 * scale))
+            card = pygame.Rect((0, 0), tag.size)
+            half = _avatar_half(int(9 * scale))
+            avatar = pygame.Rect(0, 0, 2 * half, 2 * half)
+            avatar.center = (int(14 * scale), card.centery)
+            canvas = pygame.Rect(0, 0, card.w + shadow, card.h + shadow).union(avatar)
+            sprite = pygame.Surface(canvas.size, pygame.SRCALPHA)
+            drawn_card = card.move(-canvas.x, -canvas.y)
+            drawn = self._draw_tag(sprite, c, drawn_card, scale, 3.5 if blinking else 0.0)
+            if drawn_card.contains(drawn[1]):
+                if pygame.display.get_surface() is not None:
+                    sprite = sprite.convert_alpha()
+                self._tags[key] = (sprite, canvas.topleft)
+            else:
+                self._tags[key] = None
+        entry = self._tags[key]
+        if entry is None:
+            return None
+        sprite, offset = entry
+        if not screen.get_rect().contains(pygame.Rect((tag.x + offset[0], tag.y + offset[1]), sprite.get_size())):
+            return None
+        return sprite, offset
 
     def _render_hud(self, screen: pygame.Surface, scale: float, now: float) -> None:
         w = screen.get_width()
@@ -426,35 +544,118 @@ class DiskShooterMinigame(BaseMinigame):
         for c in self.crosshairs.values():
             card = pygame.Rect(x, int(14 * scale), card_w, card_h)
             x += card_w + gap
-            _draw_shadow_card(
-                screen, card, fill=CARD_WHITE if c.connected else DOT_CREAM,
-                radius=int(14 * scale), shadow_offset=max(2, int(3 * scale)),
-                border_width=max(2, int(3 * scale)),
-            )
-            draw_cute_avatar(
-                screen, (card.x + int(24 * scale), card.centery), int(15 * scale),
-                color_hex=c.player.color if c.connected else "#8D99AE",
-                shape=c.player.shape, is_pinging=False, t=now,
-            )
-            hits = self._font(int(28 * scale)).render(str(c.hits), True, INK_DARK)
-            hits_rect = hits.get_rect(midright=(card.right - int(12 * scale), card.centery))
-            screen.blit(hits, hits_rect)
-            name = self._font(int(14 * scale)).render(c.player.name[:9], True, INK_DARK)
-            name_space = max(0, hits_rect.left - card.x - int(50 * scale))
-            screen.blit(
-                name,
-                (card.x + int(46 * scale), card.centery - name.get_height() // 2),
-                pygame.Rect(0, 0, name_space, name.get_height()),
-            )
+            fill = CARD_WHITE if c.connected else DOT_CREAM
+            sprite = (self._hud_card_sprite(screen, c, card, fill, scale, now)
+                      if self.scene_cache_enabled else None)
+            if sprite is not None:
+                screen.blit(sprite, card.topleft)
+            else:
+                self._draw_hud_card(screen, c, card, fill, scale, now)
 
         remaining = max(0.0, MATCH_DURATION - self.elapsed)
         pill = pygame.Rect(0, 0, int(260 * scale), int(44 * scale))
         pill.midtop = (w // 2, int(90 * scale))
+        fill = ACCENT_CORAL if remaining <= 10.0 else ACCENT_YELLOW
+        label = f"{math.ceil(remaining)}s  |  Discos: {MAX_DISCS - self.spawned}"
+        if self.scene_cache_enabled:
+            sprite = self._pill_sprite(label, pill, fill, scale)
+            if sprite is not None and screen.get_rect().contains(
+                pygame.Rect(pill.topleft, sprite.get_size())
+            ):
+                screen.blit(sprite, pill.topleft)
+                return
+        self._draw_pill(screen, label, pill, fill, scale)
+
+    def _draw_hud_card(self, surface: pygame.Surface, c: Crosshair, card: pygame.Rect, fill, scale: float,
+                       now: float) -> list[pygame.Rect]:
+        """La tarjeta del jugador. Devuelve lo que ocupan el avatar y los textos."""
         _draw_shadow_card(
-            screen, pill, fill=ACCENT_CORAL if remaining <= 10.0 else ACCENT_YELLOW,
+            surface, card, fill=fill,
+            radius=int(14 * scale), shadow_offset=max(2, int(3 * scale)),
+            border_width=max(2, int(3 * scale)),
+        )
+        center = (card.x + int(24 * scale), card.centery)
+        draw_cute_avatar(
+            surface, center, int(15 * scale),
+            color_hex=c.player.color if c.connected else "#8D99AE",
+            shape=c.player.shape, is_pinging=False, t=now,
+        )
+        half = _avatar_half(int(15 * scale))
+        hits = self._font(int(28 * scale)).render(str(c.hits), True, INK_DARK)
+        hits_rect = hits.get_rect(midright=(card.right - int(12 * scale), card.centery))
+        surface.blit(hits, hits_rect)
+        name = self._font(int(14 * scale)).render(c.player.name[:9], True, INK_DARK)
+        name_space = max(0, hits_rect.left - card.x - int(50 * scale))
+        name_pos = (card.x + int(46 * scale), card.centery - name.get_height() // 2)
+        surface.blit(name, name_pos, pygame.Rect(0, 0, name_space, name.get_height()))
+        return [
+            pygame.Rect(center[0] - half, center[1] - half, 2 * half, 2 * half),
+            hits_rect,
+            pygame.Rect(name_pos, (min(name_space, name.get_width()), name.get_height())),
+        ]
+
+    def _hud_card_sprite(self, screen: pygame.Surface, c: Crosshair, card: pygame.Rect, fill,
+                         scale: float, now: float) -> pygame.Surface | None:
+        """
+        La tarjeta como sprite: solo cambia con los aciertos, la conexión, el parpadeo del avatar y el
+        tamaño. Se pega solo si cabe entera en la pantalla (pygame recorta distinto lo que se sale),
+        si el avatar y los textos caben dentro de la tarjeta y si el avatar se dibuja igual en
+        cualquier posición; si no, se dibuja a mano.
+        """
+        shadow = max(2, int(3 * scale))
+        size = (card.w + shadow, card.h + shadow)
+        if not _avatar_translation_safe(c.player.shape, int(15 * scale)):
+            return None
+        if not screen.get_rect().contains(pygame.Rect(card.topleft, size)):
+            return None
+        blinking = (now % 3.6) > 3.45
+        player = c.player
+        key = (scale, card.size, fill, c.connected, c.hits, player.color, player.shape,
+               player.name[:9], blinking)
+        if key not in self._hud_cards:
+            if len(self._hud_cards) >= 96:
+                self._hud_cards.clear()
+            sprite = pygame.Surface(size, pygame.SRCALPHA)
+            drawn = self._draw_hud_card(sprite, c, pygame.Rect((0, 0), card.size), fill, scale,
+                                        3.5 if blinking else 0.0)
+            canvas = pygame.Rect((0, 0), card.size)
+            if all(canvas.contains(rect) for rect in drawn):
+                if pygame.display.get_surface() is not None:
+                    sprite = sprite.convert_alpha()
+            else:
+                sprite = None
+            self._hud_cards[key] = sprite
+        return self._hud_cards[key]
+
+    def _pill_sprite(self, label: str, pill: pygame.Rect, fill, scale: float) -> pygame.Surface | None:
+        """
+        El cartel del tiempo (sombra, tarjeta y texto) como sprite; solo cambia con el texto y el color.
+        None si el texto se sale de la tarjeta (con pantallas muy pequeñas): se dibuja a mano.
+        """
+        key = (label, pill.size, fill, scale)
+        sprite = self._pills.get(key)
+        if sprite is None:
+            if len(self._pills) >= 128:
+                self._pills.clear()
+            shadow = int(4 * scale)
+            sprite = pygame.Surface((pill.w + shadow, pill.h + shadow), pygame.SRCALPHA)
+            card = pygame.Rect((0, 0), pill.size)
+            if card.contains(self._draw_pill(sprite, label, card, fill, scale)):
+                if pygame.display.get_surface() is not None:
+                    sprite = sprite.convert_alpha()
+            else:
+                sprite = None
+            self._pills[key] = sprite
+        return sprite
+
+    def _draw_pill(self, surface: pygame.Surface, label: str, pill: pygame.Rect, fill,
+                   scale: float) -> pygame.Rect:
+        _draw_shadow_card(
+            surface, pill, fill=fill,
             radius=pill.height // 2, shadow_offset=int(4 * scale),
             border_width=int(3 * scale),
         )
-        label = f"{math.ceil(remaining)}s  |  Discos: {MAX_DISCS - self.spawned}"
         text = self._font(int(20 * scale)).render(label, True, INK_DARK)
-        screen.blit(text, text.get_rect(center=pill.center))
+        text_rect = text.get_rect(center=pill.center)
+        surface.blit(text, text_rect)
+        return text_rect
