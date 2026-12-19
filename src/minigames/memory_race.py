@@ -74,6 +74,12 @@ class MemoryRaceMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa en caché; False dibuja todo a mano en cada fotograma y es la
+        # referencia con la que las pruebas comparan píxeles (tests/test_memory_race_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._background: pygame.Surface | None = None
+        self._base: pygame.Surface | None = None
+        self._base_key: tuple | None = None
         self._rng = rng if rng is not None else random.Random()
         super().__init__(
             info=info,
@@ -309,18 +315,73 @@ class MemoryRaceMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            length = len(self.sequence)
-            self._pill(screen, f"Ronda {self.round}  ·  {length} "
-                       f"{'símbolo' if length == 1 else 'símbolos'}",
-                       pt(640, 38), int(24 * s), s, CARD_WHITE)
-            if self.phase == "SHOWING":
-                self._render_showing(screen, s, pt)
-            elif self.phase == "INPUT":
-                self._render_input(screen, s, pt)
-            else:
-                self._render_result(screen, s, pt)
-            self._render_racers(screen, s, pt, now)
+            # Por debajo de media escala los bordes (de ancho fijo) harían que lo de la tele y
+            # las tarjetas de abajo se pisaran: se dibuja a mano, como antes.
+            if self.scene_cache_enabled and s >= 0.5:
+                screen.blit(self._get_base(w, h, s, pt, now), (0, 0))
+                self._render_phase(screen, s, pt)
+                return
+            self._draw_frame(screen, w, h, s, pt, now)
+
+    def _render_phase(self, screen, s, pt) -> None:
+        if self.phase == "SHOWING":
+            self._render_showing(screen, s, pt)
+        elif self.phase == "INPUT":
+            self._render_input(screen, s, pt)
+        else:
+            self._render_result(screen, s, pt)
+
+    def _draw_frame(self, surface: pygame.Surface, w: int, h: int, s, pt, now) -> None:
+        """Todo dibujado a mano, en el orden de siempre: fondo, ronda, la tele o la barra, jugadores."""
+        _draw_neobrutalist_background(surface, w, h)
+        self._round_pill(surface, s, pt)
+        self._render_phase(surface, s, pt)
+        self._render_racers(surface, s, pt, now)
+
+    def _round_pill(self, surface, s, pt) -> None:
+        length = len(self.sequence)
+        self._pill(surface, f"Ronda {self.round}  ·  {length} "
+                   f"{'símbolo' if length == 1 else 'símbolos'}",
+                   pt(640, 38), int(24 * s), s, CARD_WHITE)
+
+    def _base_state(self, w: int, h: int, now) -> tuple:
+        """
+        Lo que pinta la capa de abajo: fondo, cartel de la ronda y tarjetas de los jugadores. Cambia
+        solo cuando empieza una ronda o alguien acierta, falla o se va.
+        """
+        racers = tuple(
+            (r.player.name[:12], r.player.color, r.player.shape, r.left, r.alive, r.cleared,
+             r.progress, self.completed(r))
+            for r in self.racers.values()
+        )
+        return (w, h, self.round, len(self.sequence), self.phase == "SHOWING", racers,
+                (now % 3.6) > 3.45)
+
+    def _get_base(self, w: int, h: int, s, pt, now) -> pygame.Surface:
+        """
+        El fondo (727 círculos), el cartel de la ronda y las tarjetas de los jugadores. Lo de la
+        tele o la barra de tiempo va encima y no toca las tarjetas, así que el orden no importa.
+        """
+        key = self._base_state(w, h, now)
+        if self._base is not None and self._base_key == key:
+            return self._base
+        if self._background is None or self._background.get_size() != (w, h):
+            background = pygame.Surface((w, h))
+            _draw_neobrutalist_background(background, w, h)
+            if pygame.display.get_surface() is not None:
+                background = background.convert()
+            self._background = background
+            self._base = None
+        if self._base is None:
+            base = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                base = base.convert()
+            self._base = base
+        self._base.blit(self._background, (0, 0))
+        self._round_pill(self._base, s, pt)
+        self._render_racers(self._base, s, pt, now)
+        self._base_key = key
+        return self._base
 
     def _render_showing(self, screen, s, pt) -> None:
         card = pygame.Rect(pt(490, 82), (int(300 * s), int(300 * s)))
