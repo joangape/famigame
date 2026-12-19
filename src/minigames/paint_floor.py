@@ -19,6 +19,7 @@ from src.host_ui import (
     hex_to_rgb,
 )
 from src.minigames.base import BaseMinigame
+from src.minigames.disk_shooter import _avatar_half, _avatar_translation_safe
 from src.screens import MinigameInfo, PlayerScore, _draw_neobrutalist_background
 from src.state import Player
 
@@ -144,6 +145,7 @@ class PaintFloorMinigame(BaseMinigame):
             self._dirty: set[tuple[int, int]] = set()
             self._cards_state: tuple | None = None
             self._texts: dict[tuple, pygame.Surface] = {}
+            self._avatars: dict[tuple, pygame.Surface | None] = {}
             self.painters: dict[str, Painter] = {}
             for i, player in enumerate(self.players):
                 angle = math.pi + 2.0 * math.pi * i / len(self.players)
@@ -350,6 +352,7 @@ class PaintFloorMinigame(BaseMinigame):
     def _build_cache(self, screen, s, pt, frame: pygame.Rect) -> None:
         w, h = screen.get_size()
         self._texts.clear()
+        self._avatars.clear()
         self._backdrop = pygame.Surface((w, h), 0, screen)
         _draw_neobrutalist_background(self._backdrop, w, h)
         _draw_shadow_card(self._backdrop, frame.inflate(int(12 * s), int(12 * s)), fill=INK_DARK,
@@ -406,15 +409,52 @@ class PaintFloorMinigame(BaseMinigame):
                 end = (start[0] - dx * size, start[1] - dy * size)
                 pygame.draw.line(screen, INK_DARK, start, end, max(2, int(4 * s)))
 
+    def _avatar(self, screen, center, radius: int, color_hex: str, shape: str, now: float,
+                ring: int = 0, ring_width: int = 0) -> None:
+        """
+        El avatar (con su aro blanco si ring > 0) como sprite: solo cambia con el color, la forma,
+        el tamaño y el parpadeo. Se pega solo si cabe entero en la pantalla (pygame recorta
+        distinto lo que se sale) y si el avatar se dibuja igual en cualquier posición; si no, a mano.
+        """
+        cx, cy = center
+        blinking = (now % 3.6) > 3.45
+        sprite = None
+        if self.scene_cache_enabled and _avatar_translation_safe(shape, radius):
+            key = (color_hex, shape, radius, blinking, ring, ring_width)
+            if key not in self._avatars:
+                if len(self._avatars) >= 96:
+                    self._avatars.clear()
+                half = max(_avatar_half(radius), ring + 2)
+                canvas = pygame.Surface((2 * half + 1, 2 * half + 1), pygame.SRCALPHA)
+                self._draw_avatar(canvas, (half, half), radius, color_hex, shape,
+                                  3.5 if blinking else 0.0, ring, ring_width)
+                if pygame.display.get_surface() is not None:
+                    canvas = canvas.convert_alpha()
+                self._avatars[key] = canvas
+            sprite = self._avatars[key]
+        if sprite is not None:
+            half = sprite.get_width() // 2
+            at = pygame.Rect(cx - half, cy - half, *sprite.get_size())
+            if screen.get_rect().contains(at):
+                screen.blit(sprite, at)
+                return
+        self._draw_avatar(screen, center, radius, color_hex, shape, now, ring, ring_width)
+
+    @staticmethod
+    def _draw_avatar(surface, center, radius, color_hex, shape, now, ring, ring_width) -> None:
+        if ring:
+            pygame.draw.circle(surface, CARD_WHITE, center, ring)
+            pygame.draw.circle(surface, INK_DARK, center, ring, ring_width)
+        draw_cute_avatar(surface, center, radius, color_hex=color_hex, shape=shape,
+                         is_pinging=False, t=now)
+
     def _render_painter(self, screen, painter: Painter, s, pt, now) -> None:
         cx, cy = pt(painter.x, painter.y)
         player = painter.player
         size = int(PLAYER_RADIUS * s)
         # Aro blanco: el avatar no se pierde sobre su propia pintura.
-        pygame.draw.circle(screen, CARD_WHITE, (cx, cy), int(size * 1.3))
-        pygame.draw.circle(screen, INK_DARK, (cx, cy), int(size * 1.3), max(1, int(2 * s)))
-        draw_cute_avatar(screen, (cx, cy), size, color_hex=player.color,
-                         shape=player.shape, is_pinging=False, t=now)
+        self._avatar(screen, (cx, cy), size, player.color, player.shape, now,
+                     int(size * 1.3), max(1, int(2 * s)))
 
         name = self._text(player.name[:10], int(12 * s))
         tag = name.get_rect(midbottom=(cx, cy - int(size * 1.3) - int(2 * s)))
@@ -455,9 +495,8 @@ class PaintFloorMinigame(BaseMinigame):
             player = painter.player
             if not baked:
                 self._draw_card(screen, painter, card, s)
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.y + int(28 * s)), int(15 * s),
-                             color_hex=player.color if painter.connected else "#8D99AE",
-                             shape=player.shape, is_pinging=False, t=now)
+            self._avatar(screen, (card.x + int(24 * s), card.y + int(28 * s)), int(15 * s),
+                         player.color if painter.connected else "#8D99AE", player.shape, now)
             text_x = card.x + int(46 * s)
             text_w = card.right - text_x - int(8 * s)
             name = self._text(player.name[:9], int(13 * s))

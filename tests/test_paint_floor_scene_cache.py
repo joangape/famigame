@@ -84,3 +84,60 @@ def test_one_game_across_window_sizes():
     rng = random.Random(5)
     for i, size in enumerate(SIZES + SIZES[::-1] + [(1280, 720)]):
         _drive(ref, fast, rng, 40, size, check_every=7)
+
+
+def _scale(w: int) -> tuple[int, int]:
+    return w, int(w * 0.5625)
+
+
+def test_every_shape_at_many_scales_including_awkward_radii():
+    """Radios 25 y 50 (estrella y gota con vértices casi enteros) y tamaños pequeños."""
+    pygame.init()
+    ref, fast = _pair(6)
+    rng = random.Random(9)
+    for w in list(range(200, 2700, 17)) + [1454, 1455, 1456, 2909, 2910]:
+        size = _scale(w)
+        for game in (ref, fast):
+            for painter in game.painters.values():
+                painter.x = rng.uniform(150, 1100) if game is ref else painter.x
+        for painter_ref, painter_fast in zip(ref.painters.values(), fast.painters.values()):
+            painter_fast.x, painter_fast.y = painter_ref.x, painter_ref.y
+        a, b = pygame.Surface(size), pygame.Surface(size)
+        for now in (0.0, 3.5):
+            ref.render(a, ref.players, now)
+            fast.render(b, fast.players, now)
+            assert _same(a, b), (w, now)
+
+
+def test_avatar_fields_change_in_isolation():
+    """Color, forma, parpadeo, conexión y posición cambian de uno en uno sobre la misma caché."""
+    pygame.init()
+    ref, fast = _pair(3)
+    size = (1280, 720)
+
+    def check(tag):
+        a, b = pygame.Surface(size), pygame.Surface(size)
+        ref.render(a, ref.players, now[0])
+        fast.render(b, fast.players, now[0])
+        assert _same(a, b), tag
+
+    now = [0.0]
+    check("inicial")
+    for idx in range(3):
+        for field, values in (("color", ["#112233", "#FFFFFF", "#FF5964"]),
+                              ("shape", ["star", "drop", "triangle", "square", "diamond", "circle"]),
+                              ("name", ["Zoe", "Una persona muy larga", "X"])):
+            for value in values:
+                for game in (ref, fast):
+                    setattr(game.players[idx], field, value)
+                check((idx, field, value))
+        for t in (3.5, 0.0, 3.46, 3.44, 7.1, 7.2):
+            now[0] = t
+            check((idx, t))
+    for game in (ref, fast):
+        game.disconnect_player("p2")
+    check("desconectado")
+    for game in (ref, fast):
+        game.painters["p1"].x, game.painters["p1"].y = pf.ARENA.left + 22, pf.ARENA.top + 22
+        game.painters["p3"].x, game.painters["p3"].y = pf.ARENA.right - 22, pf.ARENA.bottom - 22
+    check("esquinas")
