@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import math
 import random
 import threading
@@ -16,6 +17,7 @@ from src.host_ui import (
     DOT_CREAM,
     INK_DARK,
     _draw_shadow_card,
+    _star_points,
     draw_cute_avatar,
     hex_to_rgb,
 )
@@ -69,6 +71,39 @@ HOT_POTATO_INFO = MinigameInfo(
 )
 
 
+@functools.lru_cache(maxsize=512)
+def _avatar_translation_safe(shape: str, radius: int) -> bool:
+    """
+    Si el avatar se dibuja igual en un lienzo que en la pantalla, estén donde estén. Casi todo el
+    dibujo usa enteros, pero la estrella y la gota calculan los vértices con decimales y pygame los
+    trunca: si un vértice cae a una milmillonésima de un entero (el radio es múltiplo de 25 y el
+    radio por 1,12 sale 28,000000000000004), el truncado depende del error de redondeo de la suma
+    con la posición del centro, y el sprite pinta distinto que a mano. Esos tamaños se dibujan a mano.
+    """
+    r = max(10, int(radius))
+    if shape == "star":
+        points = _star_points(0.0, 0.0, r * 1.12, r * 0.56, 5)
+    elif shape == "drop":
+        points = [(0.0, -r * 1.12)]
+        for i in range(17):
+            ang = -math.pi * 0.15 + (math.pi * 1.3 * i / 16)
+            points.append((math.cos(ang) * r * 0.92, r * 0.15 + math.sin(ang) * r * 0.85))
+    else:
+        return True
+    for point in points:
+        for v in point:
+            d = v - round(v)
+            if d != 0.0 and abs(d) < 1e-9 and not (round(v) == 0 and d > 0):
+                return False
+    return True
+
+
+def _avatar_half(radius: int) -> int:
+    """Medio lado del cuadrado que contiene el avatar (la figura más ancha sobresale 1,12 radios)."""
+    return int(max(10, radius) * 1.25) + 4
+
+
+
 @dataclass
 class Runner:
     player: Player
@@ -102,6 +137,15 @@ class HotPotatoMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa y los sprites en caché; False dibuja todo a mano en cada fotograma y es
+        # la referencia con la que las pruebas comparan píxeles (tests/test_hot_potato_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._hud_cards: dict[tuple, pygame.Surface | None] = {}
+        self._avatars: dict[tuple, pygame.Surface] = {}
+        self._tags: dict[str, tuple[tuple, pygame.Surface, tuple[int, int]]] = {}
+        self._pills: dict[tuple, tuple[pygame.Surface, tuple[int, int]]] = {}
         self._rng = rng if rng is not None else random.Random()
         super().__init__(
             info=info,
@@ -357,8 +401,11 @@ class HotPotatoMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_arena(screen, s, pt)
+            if self.scene_cache_enabled:
+                self._blit_scene(screen, w, h, s, pt)
+            else:
+                _draw_neobrutalist_background(screen, w, h)
+                self._render_arena(screen, s, pt)
             holder = self.runners.get(self.holder_id)
             # El portador se dibuja el último para que la bomba quede encima.
             for runner in sorted(self._alive(), key=lambda r: (r is holder, r.y)):
@@ -369,6 +416,22 @@ class HotPotatoMinigame(BaseMinigame):
             self._render_sidebar(screen, s, pt)
             if self.blasted is not None:
                 self._render_blast(screen, self.blasted, s, pt, now)
+
+    def _blit_scene(self, screen: pygame.Surface, w: int, h: int, s: float, pt) -> None:
+        """
+        El fondo (727 círculos) y la arena (tarjeta y 14 líneas) son lo primero que se dibuja y no
+        cambian en toda la partida: se dibujan una vez en una capa y se copian de una vez. Solo la
+        rehace un cambio de tamaño. Todo lo demás va encima, en el mismo orden que antes.
+        """
+        key = (w, h)
+        if self._scene is None or self._scene_key != key:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            _draw_neobrutalist_background(scene, w, h)
+            self._render_arena(scene, s, pt)
+            self._scene, self._scene_key = scene, key
+        screen.blit(self._scene, (0, 0))
 
     def _render_arena(self, screen, s, pt) -> None:
         frame = pygame.Rect(pt(*ARENA.topleft), (int(ARENA.width * s), int(ARENA.height * s)))
@@ -403,9 +466,10 @@ class HotPotatoMinigame(BaseMinigame):
             pygame.draw.circle(screen, CARD_WHITE, (cx, cy), int(size * 1.4), max(3, int(5 * s)))
             pygame.draw.circle(screen, INK_DARK, (cx, cy), int(size * 1.4), max(1, int(2 * s)))
 
-        draw_cute_avatar(screen, (cx, cy), size, color_hex=player.color,
-                         shape=player.shape, is_pinging=False, t=now)
+        self._draw_avatar(screen, (cx, cy), size, player.color, player.shape, now)
 
+        if self.scene_cache_enabled and self._blit_tag(screen, runner, cx, cy, size, s, pt):
+            return
         name = self._font(int(12 * s)).render(player.name[:10], True, INK_DARK)
         tag = name.get_rect(midtop=(cx, cy + int(size * 1.3)))
         if tag.bottom > pt(0, ARENA.bottom)[1]:  # pegado al borde de abajo, el nombre va encima
@@ -413,6 +477,62 @@ class HotPotatoMinigame(BaseMinigame):
         pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(8 * s), int(2 * s)),
                          border_radius=max(2, int(6 * s)))
         screen.blit(name, tag)
+
+    def _draw_avatar(self, screen: pygame.Surface, center: tuple[int, int], radius: int,
+                     color_hex: str, shape: str, now: float) -> None:
+        """
+        Un avatar como sprite: solo cambia con el color, la forma, el tamaño y el parpadeo. Se pega
+        solo si cabe entero en la pantalla (pygame recorta distinto lo que se sale) y si se dibuja
+        igual en cualquier posición; si no, se dibuja a mano.
+        """
+        if self.scene_cache_enabled and _avatar_translation_safe(shape, radius):
+            half = _avatar_half(radius)
+            topleft = (center[0] - half, center[1] - half)
+            if screen.get_rect().contains(pygame.Rect(topleft, (2 * half, 2 * half))):
+                blinking = (now % 3.6) > 3.45
+                key = (color_hex, shape, radius, blinking)
+                sprite = self._avatars.get(key)
+                if sprite is None:
+                    if len(self._avatars) >= 64:
+                        self._avatars.clear()
+                    # El margen se calcula a mano: get_bounding_rect cuesta ~10 ms por sprite en la Pi.
+                    sprite = pygame.Surface((2 * half, 2 * half), pygame.SRCALPHA)
+                    draw_cute_avatar(sprite, (half, half), radius, color_hex=color_hex, shape=shape,
+                                     is_pinging=False, t=3.5 if blinking else 0.0)
+                    if pygame.display.get_surface() is not None:
+                        sprite = sprite.convert_alpha()
+                    self._avatars[key] = sprite
+                screen.blit(sprite, topleft)
+                return
+        draw_cute_avatar(screen, center, radius, color_hex=color_hex, shape=shape,
+                         is_pinging=False, t=now)
+
+    def _blit_tag(self, screen: pygame.Surface, runner: Runner, cx: int, cy: int, size: int, s,
+                  pt) -> bool:
+        """La placa del nombre como sprite (solo cambia con el nombre y el tamaño). False si no cabe."""
+        font_size = int(12 * s)
+        pad_x, pad_y, radius = int(8 * s), int(2 * s), max(2, int(6 * s))
+        key = (runner.player.name[:10], max(10, font_size), pad_x, pad_y, radius)
+        memo = self._tags.get(runner.player.id)
+        if memo is None or memo[0] != key:
+            name = self._font(font_size).render(runner.player.name[:10], True, INK_DARK)
+            text = name.get_rect()
+            outer = text.inflate(pad_x, pad_y)
+            sprite = pygame.Surface(outer.size, pygame.SRCALPHA)
+            pygame.draw.rect(sprite, CARD_WHITE, (0, 0, outer.w, outer.h), border_radius=radius)
+            sprite.blit(name, (text.x - outer.x, text.y - outer.y))
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            memo = self._tags[runner.player.id] = (key, sprite, text.size)
+        tag = pygame.Rect((0, 0), memo[2])
+        tag.midtop = (cx, cy + int(size * 1.3))
+        if tag.bottom > pt(0, ARENA.bottom)[1]:
+            tag.bottom = cy - int(size * 1.3)
+        outer = tag.inflate(pad_x, pad_y)
+        if not screen.get_rect().contains(outer):
+            return False
+        screen.blit(memo[1], outer.topleft)
+        return True
 
     def _render_bomb(self, screen, holder: Runner, s, pt) -> None:
         """La bomba sobre el portador. Nada en ella indica cuánto queda de mecha
@@ -477,21 +597,16 @@ class HotPotatoMinigame(BaseMinigame):
             x += card_w + gap
             holding = runner.player.id == self.holder_id
             fill_color = ACCENT_CORAL if holding else CARD_WHITE if runner.alive else DOT_CREAM
-            _draw_shadow_card(screen, card, fill=fill_color,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
-                             color_hex=runner.player.color if runner.alive else "#8D99AE",
-                             shape=runner.player.shape, is_pinging=False, t=now)
+            sprite = (self._hud_card_sprite(screen, runner, card, fill_color, s, now)
+                      if self.scene_cache_enabled else None)
+            if sprite is not None:
+                screen.blit(sprite, card.topleft)
+            else:
+                self._draw_hud_card(screen, runner, card, fill_color, s, now)
+            if not runner.alive:
+                continue
             text_x = card.x + int(46 * s)
             text_w = card.right - text_x - int(8 * s)
-            name = self._font(int(13 * s)).render(runner.player.name[:9], True, INK_DARK)
-            screen.blit(name, (text_x, card.y + int(10 * s)),
-                        pygame.Rect(0, 0, text_w, name.get_height()))
-            if not runner.alive:
-                out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
-                screen.blit(out, (text_x, card.y + int(36 * s)))
-                continue
             # Barra de recarga del dash.
             bar = pygame.Rect(text_x, card.y + int(38 * s), text_w, max(5, int(11 * s)))
             charge = 1.0 - min(1.0, max(0.0, runner.dash_ready_at - self.elapsed) / DASH_COOLDOWN)
@@ -502,12 +617,105 @@ class HotPotatoMinigame(BaseMinigame):
             pygame.draw.rect(screen, hex_to_rgb(runner.player.color) if charge >= 1.0 else INK_DARK,
                              bar, max(1, int(2 * s)))
 
+    def _draw_hud_card(self, surface: pygame.Surface, runner: Runner, card: pygame.Rect,
+                       fill_color, s, now) -> list[pygame.Rect]:
+        """
+        La tarjeta del jugador sin la barra: marco, avatar, nombre y, si está fuera, "FUERA".
+        Devuelve lo que ocupan el avatar y los textos (pueden salirse de la tarjeta si es muy pequeña).
+        """
+        _draw_shadow_card(surface, card, fill=fill_color,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+        center = (card.x + int(24 * s), card.centery)
+        draw_cute_avatar(surface, center, int(15 * s),
+                         color_hex=runner.player.color if runner.alive else "#8D99AE",
+                         shape=runner.player.shape, is_pinging=False, t=now)
+        half = _avatar_half(int(15 * s))
+        text_x = card.x + int(46 * s)
+        text_w = card.right - text_x - int(8 * s)
+        name = self._font(int(13 * s)).render(runner.player.name[:9], True, INK_DARK)
+        name_pos = (text_x, card.y + int(10 * s))
+        surface.blit(name, name_pos, pygame.Rect(0, 0, text_w, name.get_height()))
+        drawn = [pygame.Rect(center[0] - half, center[1] - half, 2 * half, 2 * half),
+                 pygame.Rect(name_pos, (min(text_w, name.get_width()), name.get_height()))]
+        if not runner.alive:
+            out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
+            out_pos = (text_x, card.y + int(36 * s))
+            surface.blit(out, out_pos)
+            drawn.append(pygame.Rect(out_pos, out.get_size()))
+        return drawn
+
+    def _hud_card_sprite(self, screen: pygame.Surface, runner: Runner, card: pygame.Rect, fill_color,
+                         s, now) -> pygame.Surface | None:
+        """
+        La tarjeta (sin la barra, que cambia en cada fotograma) como sprite. Solo cambia con quién
+        lleva la bomba y quién sigue en pie (el color de fondo), el parpadeo del avatar (la única
+        parte que depende del tiempo) y el tamaño. Se pega solo si cabe entera en la pantalla
+        (pygame recorta distinto lo que se sale) y si todo lo que se dibuja cabe en el lienzo (en
+        tarjetas muy pequeñas el avatar y los textos se salen de la tarjeta), y si el avatar se
+        dibuja igual en cualquier posición.
+        """
+        shadow = max(2, int(3 * s))
+        size = (card.w + shadow, card.h + shadow)
+        if not _avatar_translation_safe(runner.player.shape, int(15 * s)):
+            return None
+        if not screen.get_rect().contains(pygame.Rect(card.topleft, size)):
+            return None
+        blinking = (now % 3.6) > 3.45
+        player = runner.player
+        key = (s, card.size, fill_color, runner.alive, player.color, player.shape, player.name[:9],
+               blinking)
+        if key not in self._hud_cards:
+            if len(self._hud_cards) >= 96:
+                self._hud_cards.clear()
+            sprite = pygame.Surface(size, pygame.SRCALPHA)
+            drawn = self._draw_hud_card(sprite, runner, pygame.Rect((0, 0), card.size), fill_color, s,
+                                        3.5 if blinking else 0.0)
+            canvas = sprite.get_rect()
+            if all(canvas.contains(rect) for rect in drawn):
+                if pygame.display.get_surface() is not None:
+                    sprite = sprite.convert_alpha()
+            else:
+                sprite = None
+            self._hud_cards[key] = sprite
+        return self._hud_cards[key]
+
     def _pill(self, screen, text: str, center: tuple[int, int], size: int, s, fill) -> None:
+        if self.scene_cache_enabled:
+            sprite, offset = self._pill_sprite(text, size, s, fill)
+            topleft = (center[0] + offset[0], center[1] + offset[1])
+            if screen.get_rect().contains(pygame.Rect(topleft, sprite.get_size())):
+                screen.blit(sprite, topleft)
+                return
         surf = self._font(size).render(text, True, INK_DARK)
         box = surf.get_rect(center=center).inflate(int(18 * s), int(12 * s))
         _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
                           shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
         screen.blit(surf, surf.get_rect(center=center))
+
+    def _pill_sprite(self, text: str, size: int, s, fill) -> tuple[pygame.Surface, tuple[int, int]]:
+        """
+        El cartel (sombra, tarjeta y texto) como sprite, y dónde cae su esquina respecto al centro.
+        Solo cambia con el texto, el tamaño y el color. Los puntos de la tarjeta no dependen de
+        dónde esté el centro, así que sirve en cualquier sitio.
+        """
+        key = (text, size, s, fill)
+        cached = self._pills.get(key)
+        if cached is None:
+            if len(self._pills) >= 128:
+                self._pills.clear()
+            surf = self._font(size).render(text, True, INK_DARK)
+            text_rect = surf.get_rect(center=(0, 0))
+            box = text_rect.inflate(int(18 * s), int(12 * s))
+            shadow = max(2, int(3 * s))
+            sprite = pygame.Surface((box.w + shadow, box.h + shadow), pygame.SRCALPHA)
+            _draw_shadow_card(sprite, pygame.Rect(0, 0, box.w, box.h), fill=fill, radius=int(12 * s),
+                              shadow_offset=shadow, border_width=max(2, int(3 * s)))
+            sprite.blit(surf, (text_rect.x - box.x, text_rect.y - box.y))
+            if pygame.display.get_surface() is not None:
+                sprite = sprite.convert_alpha()
+            cached = self._pills[key] = (sprite, box.topleft)
+        return cached
 
     def _render_sidebar(self, screen, s, pt) -> None:
         """Vivos y botón en los márgenes. Sin cronómetro: la mecha es secreta."""
