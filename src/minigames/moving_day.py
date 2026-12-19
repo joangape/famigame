@@ -417,6 +417,10 @@ class MovingDayMinigame(BaseMinigame):
         """Empieza la partida en una casa concreta."""
         with self._lock:
             self.house = house
+            self._open_cells = {
+                (c, r): not any(house.is_wall(c + dc, r + dr) for dc in (-1, 0, 1) for dr in (-1, 0, 1))
+                for r in range(ROWS) for c in range(COLS)
+            }
             self.truck = house.truck
             self.elapsed = 0.0
             self.piece = _make_sofa(house)
@@ -782,6 +786,11 @@ class MovingDayMinigame(BaseMinigame):
 
     def _keep_off_furniture(self, m: Mover) -> None:
         piece = self.piece
+        # Lejos del mueble `_push_out` no empuja: se evita pasar a coordenadas locales.
+        reach = math.hypot(piece.length, piece.width) / 2 + PLAYER_RADIUS + 1.0
+        ddx, ddy = m.x - piece.x, m.y - piece.y
+        if ddx * ddx + ddy * ddy > reach * reach:
+            return
         lx, ly = piece.local(m.x, m.y)
         dx, dy = _push_out(lx, ly, PLAYER_RADIUS, -piece.length / 2, -piece.width / 2,
                            piece.length / 2, piece.width / 2)
@@ -791,6 +800,11 @@ class MovingDayMinigame(BaseMinigame):
             m.y += wy
 
     def _keep_off_walls(self, m: Mover) -> None:
+        # Sin paredes en las 9 celdas de alrededor no hay nada que empujar (el radio es menor
+        # que una celda).
+        col, row = int((m.x - ARENA.left) // CELL), int((m.y - ARENA.top) // CELL)
+        if self._open_cells.get((col, row)):
+            return
         for _ in range(2):
             x0, y0 = m.x, m.y
             for left, top in list(_walls_near(self.house, m.x, m.y, PLAYER_RADIUS)):
@@ -1045,12 +1059,12 @@ class MovingDayMinigame(BaseMinigame):
         for m in self._connected():
             center = pt(m.x, m.y)
             if m.holding is None:
-                name = self._font(int(11 * s)).render(m.player.name[:10], True, INK_DARK)
+                name = self._text(m.player.name[:10], int(11 * s))
                 tag = name.get_rect(centerx=center[0], top=center[1] + int(12 * s))
                 pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(6 * s), 0), border_radius=5)
                 screen.blit(name, tag)
             if m.notice > 0.0:
-                text = self._font(int(15 * s)).render("¡Se te escapa!", True, INK_DARK)
+                text = self._text("¡Se te escapa!", int(15 * s))
                 bubble = text.get_rect(center=(center[0], center[1] - int(34 * s)))
                 bubble = bubble.inflate(int(14 * s), int(6 * s))
                 _draw_shadow_card(screen, bubble, fill=ACCENT_CORAL, radius=int(8 * s),
@@ -1117,7 +1131,7 @@ class MovingDayMinigame(BaseMinigame):
 
     def _render_heavy(self, screen, s, pt) -> None:
         center = pt(self.piece.x, self.piece.y - 104)
-        text = self._font(int(20 * s)).render("¡Pesa mucho!", True, INK_DARK)
+        text = self._text("¡Pesa mucho!", int(20 * s))
         bubble = text.get_rect(center=center).inflate(int(22 * s), int(10 * s))
         _draw_shadow_card(screen, bubble, fill=ACCENT_YELLOW, radius=int(10 * s),
                           shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
