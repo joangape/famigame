@@ -78,6 +78,7 @@ SPAWNS: tuple[tuple[int, int, str], ...] = (
 FLOOR_COLOR = (38, 40, 58)
 GRID_COLOR = (50, 53, 74)
 GREY = (141, 153, 174)
+SPRITE_MIN_SCALE = 0.7  # por debajo, tarjetas a mano (el avatar tiene un radio mínimo)
 
 SNAKES_INFO = MinigameInfo(
     id="snakes",
@@ -146,6 +147,9 @@ class SnakesMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con las capas en caché; False redibuja todo en cada fotograma y es la referencia
+        # con la que las pruebas comparan píxeles (tests/test_snakes_scene_cache.py).
+        self.scene_cache_enabled: bool = True
         super().__init__(
             info=info,
             players=players or [],
@@ -171,6 +175,8 @@ class SnakesMinigame(BaseMinigame):
             # Caché de dibujo: fondo fijo y rastros ya pintados.
             self._backdrop: pygame.Surface | None = None
             self._trails: pygame.Surface | None = None
+            self._scene: pygame.Surface | None = None
+            self._sprites: dict[tuple, object] = {}
             self._dirty: set[tuple[int, int]] = set()
             self.snakes: dict[str, Snake] = {}
             for i, player in enumerate(self.players):
@@ -383,14 +389,19 @@ class SnakesMinigame(BaseMinigame):
             left, top = pt(*ARENA.topleft)
             right, bottom = pt(*ARENA.bottomright)
             frame = pygame.Rect(left, top, right - left, bottom - top)
-            if self._backdrop is None or self._backdrop.get_size() != (w, h):
+            if self.scene_cache_enabled:
+                # Fondo y rastros en una sola capa: un solo volcado a pantalla completa.
+                if self._scene is None or self._scene.get_size() != (w, h):
+                    self._build_scene(screen, s, pt, frame)
+                for cell in self._dirty:
+                    self._draw_cell(cell, pt, (0, 0), self._scene)
+                self._dirty.clear()
+                screen.blit(self._scene, (0, 0))
+            else:
+                self._scene = None
                 self._build_cache(screen, s, pt, frame)
-            for cell in self._dirty:
-                self._draw_cell(cell, pt, frame.topleft)
-            self._dirty.clear()
-
-            screen.blit(self._backdrop, (0, 0))
-            screen.blit(self._trails, frame)
+                screen.blit(self._backdrop, (0, 0))
+                screen.blit(self._trails, frame)
 
             for snake in self.snakes.values():
                 if snake.crash_cell is not None:
@@ -404,20 +415,32 @@ class SnakesMinigame(BaseMinigame):
             self._render_hud(screen, s, now)
             self._render_sidebar(screen, s, pt)
 
+    def _draw_backdrop(self, surface, w, h, s, frame: pygame.Rect) -> None:
+        _draw_neobrutalist_background(surface, w, h)
+        _draw_shadow_card(surface, frame.inflate(int(12 * s), int(12 * s)), fill=INK_DARK,
+                          radius=int(10 * s), shadow_offset=int(6 * s),
+                          border_width=max(3, int(5 * s)))
+
+    def _build_scene(self, screen, s, pt, frame: pygame.Rect) -> None:
+        w, h = screen.get_size()
+        self._scene = pygame.Surface((w, h), 0, screen)
+        self._draw_backdrop(self._scene, w, h, s, frame)
+        for row in range(ROWS):
+            for col in range(COLS):
+                self._draw_cell((col, row), pt, (0, 0), self._scene)
+        self._dirty.clear()
+
     def _build_cache(self, screen, s, pt, frame: pygame.Rect) -> None:
         w, h = screen.get_size()
         self._backdrop = pygame.Surface((w, h), 0, screen)
-        _draw_neobrutalist_background(self._backdrop, w, h)
-        _draw_shadow_card(self._backdrop, frame.inflate(int(12 * s), int(12 * s)), fill=INK_DARK,
-                          radius=int(10 * s), shadow_offset=int(6 * s),
-                          border_width=max(3, int(5 * s)))
+        self._draw_backdrop(self._backdrop, w, h, s, frame)
         self._trails = pygame.Surface(frame.size, 0, screen)
         for row in range(ROWS):
             for col in range(COLS):
-                self._draw_cell((col, row), pt, frame.topleft)
+                self._draw_cell((col, row), pt, frame.topleft, self._trails)
         self._dirty.clear()
 
-    def _draw_cell(self, cell, pt, origin) -> None:
+    def _draw_cell(self, cell, pt, origin, target) -> None:
         col, row = cell
         x, y = ARENA.left + col * CELL, ARENA.top + row * CELL
         left, top = pt(x, y)
@@ -425,10 +448,10 @@ class SnakesMinigame(BaseMinigame):
         box = pygame.Rect(left - origin[0], top - origin[1], right - left, bottom - top)
         owner = self.owner[row][col]
         if owner is None:
-            self._trails.fill(GRID_COLOR, box)
-            self._trails.fill(FLOOR_COLOR, (box.x, box.y, box.width - 1, box.height - 1))
+            target.fill(GRID_COLOR, box)
+            target.fill(FLOOR_COLOR, (box.x, box.y, box.width - 1, box.height - 1))
         else:
-            self._trails.fill(self._colors[owner], box)
+            target.fill(self._colors[owner], box)
 
     def _cell_center(self, col: int, row: int, pt) -> tuple[int, int]:
         return pt(ARENA.left + (col + 0.5) * CELL, ARENA.top + (row + 0.5) * CELL)
@@ -462,8 +485,8 @@ class SnakesMinigame(BaseMinigame):
             tag.top = cy + int(20 * s)
         left, right = pt(ARENA.left, 0)[0], pt(ARENA.right, 0)[0]
         tag.left = max(left + int(4 * s), min(tag.left, right - int(4 * s) - tag.width))
-        pygame.draw.rect(screen, CARD_WHITE, tag.inflate(int(8 * s), int(2 * s)),
-                         border_radius=max(2, int(6 * s)))
+        plate = tag.inflate(int(8 * s), int(2 * s))
+        pygame.draw.rect(screen, CARD_WHITE, plate, border_radius=max(2, int(6 * s)))
         screen.blit(name, tag)
 
     def _render_crash(self, screen, snake: Snake, s, pt) -> None:
@@ -494,29 +517,17 @@ class SnakesMinigame(BaseMinigame):
         for snake in snakes:
             card = pygame.Rect(x, int(14 * s), card_w, card_h)
             x += card_w + gap
-            _draw_shadow_card(screen, card, fill=CARD_WHITE if snake.alive else DOT_CREAM,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
-            draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
-                             color_hex=snake.player.color if snake.alive else "#8D99AE",
-                             shape=snake.player.shape, is_pinging=False, t=now)
+            self._render_card(screen, snake, card, s, now)
+            if not snake.alive:
+                continue
             text_x = card.x + int(46 * s)
             text_w = card.right - text_x - int(8 * s)
-            name = self._font(int(13 * s)).render(snake.player.name[:9], True, INK_DARK)
-            screen.blit(name, (text_x, card.y + int(9 * s)),
-                        pygame.Rect(0, 0, text_w, name.get_height()))
-            if not snake.alive:
-                out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
-                screen.blit(out, (text_x, card.y + int(40 * s)))
-                continue
             # Recargas del turbo (A) y del salto (B).
-            for row, (letter, ready_at, cooldown) in enumerate((
-                ("A", snake.turbo_ready_at, TURBO_COOLDOWN),
-                ("B", snake.jump_ready_at, JUMP_COOLDOWN),
+            for row, (ready_at, cooldown) in enumerate((
+                (snake.turbo_ready_at, TURBO_COOLDOWN),
+                (snake.jump_ready_at, JUMP_COOLDOWN),
             )):
                 top = card.y + int((36 + 16 * row) * s)
-                label = self._font(int(8 * s)).render(letter, True, INK_DARK)
-                screen.blit(label, label.get_rect(midleft=(text_x, top + int(5 * s))))
                 bar = pygame.Rect(text_x + int(14 * s), top, text_w - int(14 * s),
                                   max(5, int(10 * s)))
                 charge = 1.0 - min(1.0, max(0.0, ready_at - self.elapsed) / cooldown)
@@ -526,14 +537,80 @@ class SnakesMinigame(BaseMinigame):
                 pygame.draw.rect(screen, ACCENT_MINT if charge >= 1.0 else ACCENT_YELLOW, fill)
                 pygame.draw.rect(screen, INK_DARK, bar, max(1, int(2 * s)))
 
+    def _render_card(self, screen, snake: Snake, card: pygame.Rect, s, now) -> None:
+        """Tarjeta de un jugador sin las barras de recarga: nombre, avatar y letras."""
+        alive = snake.alive
+        player = snake.player
+        if not self.scene_cache_enabled or player.shape in ("star", "drop") or s < SPRITE_MIN_SCALE:
+            # Estrellas y gotas truncan vértices decimales y, a escalas pequeñas, el avatar (de radio
+            # mínimo 10) se sale de la tarjeta: se dibujan en su sitio.
+            self._draw_card(screen, snake, card, s, now)
+            return
+        key = ("card", card.size, s, alive, player.name[:9], player.color, player.shape,
+               (now % 3.6) > 3.45)
+        sprite = self._sprites.get(key)
+        if sprite is None:
+            shadow = max(2, int(3 * s))
+            sprite = pygame.Surface((card.w + shadow, card.h + shadow), pygame.SRCALPHA)
+            self._draw_card(sprite, snake, pygame.Rect(0, 0, card.w, card.h), s, now)
+            self._store_sprite(key, sprite)
+        screen.blit(sprite, card.topleft)
+
+    def _draw_card(self, screen, snake: Snake, card: pygame.Rect, s, now) -> None:
+        _draw_shadow_card(screen, card, fill=CARD_WHITE if snake.alive else DOT_CREAM,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+        draw_cute_avatar(screen, (card.x + int(24 * s), card.centery), int(15 * s),
+                         color_hex=snake.player.color if snake.alive else "#8D99AE",
+                         shape=snake.player.shape, is_pinging=False, t=now)
+        text_x = card.x + int(46 * s)
+        text_w = card.right - text_x - int(8 * s)
+        name = self._font(int(13 * s)).render(snake.player.name[:9], True, INK_DARK)
+        screen.blit(name, (text_x, card.y + int(9 * s)),
+                    pygame.Rect(0, 0, text_w, name.get_height()))
+        if not snake.alive:
+            out = self._font(int(12 * s)).render("FUERA", True, ACCENT_CORAL)
+            screen.blit(out, (text_x, card.y + int(40 * s)))
+            return
+        for row, letter in enumerate("AB"):
+            top = card.y + int((36 + 16 * row) * s)
+            label = self._font(int(8 * s)).render(letter, True, INK_DARK)
+            screen.blit(label, label.get_rect(midleft=(text_x, top + int(5 * s))))
+
+    def _store_sprite(self, key: tuple, sprite: pygame.Surface) -> None:
+        if len(self._sprites) >= 96:  # acotada: los carteles de segundos van cambiando
+            self._sprites.clear()
+        self._sprites[key] = sprite
+
     def _render_sidebar(self, screen, s, pt) -> None:
         """Datos y botones en los márgenes, para no tapar la rejilla."""
         def pill(text: str, center: tuple[int, int], size: int, fill) -> None:
-            surf = self._font(int(size * s)).render(text, True, INK_DARK)
-            box = surf.get_rect(center=center).inflate(int(14 * s), int(12 * s))
-            _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
-                              shadow_offset=max(2, int(3 * s)), border_width=max(2, int(3 * s)))
-            screen.blit(surf, surf.get_rect(center=center))
+            font = self._font(int(size * s))
+            if not self.scene_cache_enabled:
+                surf = font.render(text, True, INK_DARK)
+                box = surf.get_rect(center=center).inflate(int(14 * s), int(12 * s))
+                _draw_shadow_card(screen, box, fill=fill, radius=int(12 * s),
+                                  shadow_offset=max(2, int(3 * s)),
+                                  border_width=max(2, int(3 * s)))
+                screen.blit(surf, surf.get_rect(center=center))
+                return
+            key = ("pill", text, int(size * s), s, fill)
+            cached = self._sprites.get(key)
+            if cached is None:
+                surf = font.render(text, True, INK_DARK)
+                shadow = max(2, int(3 * s))
+                box = surf.get_rect().inflate(int(14 * s), int(12 * s))
+                sprite = pygame.Surface((box.w + shadow, box.h + shadow), pygame.SRCALPHA)
+                _draw_shadow_card(sprite, pygame.Rect(0, 0, box.w, box.h), fill=fill,
+                                  radius=int(12 * s), shadow_offset=shadow,
+                                  border_width=max(2, int(3 * s)))
+                sprite.blit(surf, (int(14 * s) // 2, int(12 * s) // 2))
+                cached = (sprite, surf.get_size())
+                self._store_sprite(key, cached)
+            sprite, size_ = cached
+            text_rect = pygame.Rect((0, 0), size_)
+            text_rect.center = center
+            screen.blit(sprite, text_rect.inflate(int(14 * s), int(12 * s)).topleft)
 
         pill(f"Quedan {len(self._alive())}", pt(62, 140), 15, CARD_WHITE)
         pill(f"{int(self.elapsed)} s", pt(62, 188), 20, CARD_WHITE)
