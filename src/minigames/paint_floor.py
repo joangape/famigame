@@ -116,6 +116,9 @@ class PaintFloorMinigame(BaseMinigame):
     ) -> None:
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
+        # False: dibujo original (fondo y suelo por separado en cada fotograma); sirve de
+        # referencia en las pruebas de equivalencia píxel a píxel.
+        self.scene_cache_enabled = True
         self._fonts: dict[int, pygame.font.Font] = {}
         super().__init__(
             info=info,
@@ -139,6 +142,7 @@ class PaintFloorMinigame(BaseMinigame):
             self._backdrop: pygame.Surface | None = None
             self._floor: pygame.Surface | None = None
             self._dirty: set[tuple[int, int]] = set()
+            self._cards_state: tuple | None = None
             self._texts: dict[tuple, pygame.Surface] = {}
             self.painters: dict[str, Painter] = {}
             for i, player in enumerate(self.players):
@@ -327,8 +331,11 @@ class PaintFloorMinigame(BaseMinigame):
                 self._draw_cell(cell, s, pt, frame.topleft)
             self._dirty.clear()
 
+            if self.scene_cache_enabled:
+                self._refresh_cards(s)
             screen.blit(self._backdrop, (0, 0))
-            screen.blit(self._floor, frame)
+            if self._floor is not self._backdrop:
+                screen.blit(self._floor, frame)
 
             screen.set_clip(frame)
             for painter in self._connected():
@@ -348,18 +355,27 @@ class PaintFloorMinigame(BaseMinigame):
         _draw_shadow_card(self._backdrop, frame.inflate(int(12 * s), int(12 * s)), fill=INK_DARK,
                           radius=int(10 * s), shadow_offset=int(8 * s),
                           border_width=max(3, int(5 * s)))
-        self._floor = pygame.Surface(frame.size, 0, screen)
+        if self.scene_cache_enabled:
+            # Una sola capa: el suelo se pinta directamente sobre el fondo (nada se dibuja
+            # entre los dos), así que cada fotograma solo copia una superficie.
+            self._floor = self._backdrop
+            self._floor_origin = frame.topleft
+        else:
+            self._floor = pygame.Surface(frame.size, 0, screen)
+            self._floor_origin = (0, 0)
         for row in range(ROWS):
             for col in range(COLS):
                 self._draw_cell((col, row), s, pt, frame.topleft)
         self._dirty.clear()
+        self._cards_state = None
 
     def _draw_cell(self, cell, s, pt, origin) -> None:
         col, row = cell
         x, y = ARENA.left + col * CELL, ARENA.top + row * CELL
         left, top = pt(x, y)
         right, bottom = pt(x + CELL, y + CELL)
-        box = pygame.Rect(left - origin[0], top - origin[1], right - left, bottom - top)
+        ox, oy = self._floor_origin
+        box = pygame.Rect(left - origin[0] + ox, top - origin[1] + oy, right - left, bottom - top)
         owner = self.owner[row][col]
         if owner is None:
             self._floor.fill(FLOOR_EDGE_COLOR, box)
@@ -408,8 +424,8 @@ class PaintFloorMinigame(BaseMinigame):
                          border_radius=max(2, int(6 * s)))
         screen.blit(name, tag)
 
-    def _render_hud(self, screen, s, now) -> None:
-        w = screen.get_width()
+    def _hud_cards(self, w: int, s: float):
+        """Cada jugador con el rectángulo de su tarjeta del marcador."""
         painters = list(self.painters.values())
         count = max(1, len(painters))
         gap = int(10 * s)
@@ -417,12 +433,28 @@ class PaintFloorMinigame(BaseMinigame):
         card_h = int(72 * s)
         x = (w - (card_w * count + gap * (count - 1))) // 2
         for painter in painters:
-            card = pygame.Rect(x, int(14 * s), card_w, card_h)
+            yield painter, pygame.Rect(x, int(14 * s), card_w, card_h)
             x += card_w + gap
+
+    def _draw_card(self, surface, painter: Painter, card: pygame.Rect, s) -> None:
+        _draw_shadow_card(surface, card, fill=CARD_WHITE if painter.connected else DOT_CREAM,
+                          radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
+                          border_width=max(2, int(3 * s)))
+
+    def _refresh_cards(self, s) -> None:
+        """Las tarjetas (nunca las tocan jugadores ni efectos) viven en la capa de escena."""
+        state = tuple(p.connected for p in self.painters.values())
+        if state != self._cards_state:
+            for painter, card in self._hud_cards(self._backdrop.get_width(), s):
+                self._draw_card(self._backdrop, painter, card, s)
+            self._cards_state = state
+
+    def _render_hud(self, screen, s, now) -> None:
+        baked = self.scene_cache_enabled
+        for painter, card in self._hud_cards(screen.get_width(), s):
             player = painter.player
-            _draw_shadow_card(screen, card, fill=CARD_WHITE if painter.connected else DOT_CREAM,
-                              radius=int(14 * s), shadow_offset=max(2, int(3 * s)),
-                              border_width=max(2, int(3 * s)))
+            if not baked:
+                self._draw_card(screen, painter, card, s)
             draw_cute_avatar(screen, (card.x + int(24 * s), card.y + int(28 * s)), int(15 * s),
                              color_hex=player.color if painter.connected else "#8D99AE",
                              shape=player.shape, is_pinging=False, t=now)
