@@ -85,6 +85,14 @@ class ReflexesMinigame(BaseMinigame):
         # Las entradas llegan desde el hilo del servidor mientras el principal simula.
         self._lock = threading.RLock()
         self._fonts: dict[int, pygame.font.Font] = {}
+        # Dibujar con la capa en caché; False dibuja todo a mano en cada fotograma y es la
+        # referencia con la que las pruebas comparan píxeles (tests/test_reflexes_scene_cache.py).
+        self.scene_cache_enabled: bool = True
+        self._background: pygame.Surface | None = None
+        self._scene: pygame.Surface | None = None
+        self._scene_key: tuple | None = None
+        self._frame: pygame.Surface | None = None
+        self._frame_key: tuple | None = None
         self._rng = rng if rng is not None else random.Random()
         super().__init__(
             info=info,
@@ -318,14 +326,111 @@ class ReflexesMinigame(BaseMinigame):
             def pt(x: float, y: float) -> tuple[int, int]:
                 return int(ox + x * s), int(oy + y * s)
 
-            _draw_neobrutalist_background(screen, w, h)
-            self._render_hud(screen, s, now)
-            self._pill(screen, f"Ronda {max(1, self.round)} de {ROUNDS}", pt(640, 118),
-                       int(22 * s), s, CARD_WHITE)
+            if self.scene_cache_enabled:
+                screen.blit(self._get_frame(w, h, s, pt, now), (0, 0))
+                return
+            self._draw_scene(screen, w, h, s, pt, now)
             if self.phase == "RESULT":
                 self._render_result(screen, s, pt, now)
             else:
                 self._render_signal(screen, s, pt)
+
+    def _draw_scene(self, surface: pygame.Surface, w: int, h: int, s, pt, now) -> None:
+        """Lo primero que se dibuja: fondo, tarjetas de los jugadores y cartel de la ronda."""
+        _draw_neobrutalist_background(surface, w, h)
+        self._render_hud(surface, s, now)
+        self._pill(surface, f"Ronda {max(1, self.round)} de {ROUNDS}", pt(640, 118),
+                   int(22 * s), s, CARD_WHITE)
+
+    def _hud_state(self) -> tuple:
+        """Todo lo que decide cómo se ven las tarjetas: lo que cambia pocas veces por ronda."""
+        cards = []
+        for reactor in self.reactors.values():
+            answer = self.answers.get(reactor.player.id)
+            out = answer is not None and not self.correct(answer)
+            cards.append((reactor.player.name[:9], reactor.player.color, reactor.player.shape,
+                          reactor.connected, reactor.wins, answer is not None, out))
+        return tuple(cards)
+
+    def _get_scene(self, w: int, h: int, s, pt, now) -> pygame.Surface:
+        """
+        El fondo (727 círculos), las tarjetas y el cartel de la ronda van debajo de todo lo demás y solo
+        cambian con el tamaño, la ronda y lo que han contestado los jugadores (y el parpadeo del avatar):
+        se dibujan en una capa que se copia de una vez.
+        """
+        key = (w, h, max(1, self.round), self._hud_state(), (now % 3.6) > 3.45)
+        if self._scene is not None and self._scene_key == key:
+            return self._scene
+        if self._background is None or self._background.get_size() != (w, h):
+            background = pygame.Surface((w, h))
+            _draw_neobrutalist_background(background, w, h)
+            if pygame.display.get_surface() is not None:
+                background = background.convert()
+            self._background = background
+            self._scene = None
+        if self._scene is None:
+            scene = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                scene = scene.convert()
+            self._scene = scene
+        self._scene.blit(self._background, (0, 0))
+        self._render_hud(self._scene, s, now)
+        self._pill(self._scene, f"Ronda {max(1, self.round)} de {ROUNDS}", pt(640, 118),
+                   int(22 * s), s, CARD_WHITE)
+        self._scene_key = key
+        return self._scene
+
+    def _frame_content(self) -> tuple:
+        """
+        Lo que pinta la parte de arriba del fotograma. Esperando, solo se mueve el punto encendido (tres
+        veces por segundo); con la señal no cambia nada; en el resultado, la clave es lo que pinta la
+        tabla: la señal, quién gana y, por orden de fila, el nombre, el avatar, el fondo de la tarjeta
+        y el texto de cada jugador.
+        """
+        if self.phase == "WAITING":
+            return ("WAITING", int(self.elapsed * 3) % 3)
+        if self.phase != "RESULT":
+            return (self.phase, self.signal)
+        winner = self.reactors.get(self.winner_id)
+        rows = []
+        for reactor in self._result_rows():
+            text, ink = self._outcome(reactor)
+            rows.append((reactor.player.name[:11], reactor.player.color, reactor.player.shape,
+                         reactor.connected, reactor.player.id == self.winner_id, text, ink))
+        return ("RESULT", self.signal, winner.player.name[:12] if winner else None, tuple(rows))
+
+    def _get_frame(self, w: int, h: int, s, pt, now) -> pygame.Surface:
+        """
+        El fotograma entero: la capa y, encima, la señal o la tabla. Cambia poco (al salir la señal, al
+        contestar alguien, al pasar de fase, cada tercio de segundo esperando), así que se dibuja entonces
+        y se copia el resto de fotogramas.
+        """
+        scene = self._get_scene(w, h, s, pt, now)
+        key = (self._scene_key, self._frame_content())
+        if self._frame is not None and self._frame_key == key:
+            return self._frame
+        if self._frame is None or self._frame.get_size() != (w, h):
+            frame = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                frame = frame.convert()
+            self._frame = frame
+        self._frame.blit(scene, (0, 0))
+        if self.phase == "RESULT":
+            self._render_result(self._frame, s, pt, now)
+        else:
+            self._render_signal(self._frame, s, pt)
+        self._frame_key = key
+        return self._frame
+
+    def _result_rows(self) -> list[Reactor]:
+        """Los jugadores en el orden de la tabla: aciertos por tiempo, luego sin respuesta, luego fallos."""
+        def order(r: Reactor) -> tuple[int, float]:
+            answer = self.answers.get(r.player.id)
+            if answer is not None and self.correct(answer):
+                return 0, answer.time
+            return (1 if answer is None else 2), 0.0
+
+        return sorted(self.reactors.values(), key=order)
 
     def _render_hud(self, screen, s, now) -> None:
         w = screen.get_width()
@@ -411,13 +516,7 @@ class ReflexesMinigame(BaseMinigame):
         self._draw_symbol(screen, self.signal, pt(170, 186), 40 * s)
         self._pill(screen, headline, pt(640, 186), int(36 * s), s, fill)
 
-        def order(r: Reactor) -> tuple[int, float]:
-            answer = self.answers.get(r.player.id)
-            if answer is not None and self.correct(answer):
-                return 0, answer.time
-            return (1 if answer is None else 2), 0.0
-
-        rows = sorted(self.reactors.values(), key=order)
+        rows = self._result_rows()
         per_column = 4 if len(rows) > 4 else len(rows)
         columns = 2 if len(rows) > 4 else 1
         for i, reactor in enumerate(rows):
