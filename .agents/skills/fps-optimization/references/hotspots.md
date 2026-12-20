@@ -88,6 +88,19 @@ Each entry: **symptom** (in profile or code) → **fix** → **watch out**.
 - Shared helpers matter: `_draw_neobrutalist_background` (`src/screens.py`) redraws 727 dots
   and a fill every frame, 15.8 ms on the Pi, for **five** screens (intro, countdown, results,
   podium, select). Cache it per `(w, h)` in the runs of the screens that still use it.
+- Measured (intro, countdown, results, podium; 2026-12-20): caching only `_draw_neobrutalist_background` per size
+  (blit instead of 727 circles + fill) saves ~5.5 ms, not the 15.7 ms of the drawing: the copy of a full
+  screen costs ~5-7 ms on the Pi. The real gain comes from also caching the screen's static card/rows in the same
+  scene (render 28-32 -> ~10 ms).
+- A layer **under** moving things that must stay **above** static ones (podium confetti under the pedestals): keep the
+  opaque scene (background + statics) and a second `SRCALPHA` layer with only the statics; draw the movers on the
+  scene and re-blit the alpha layer only on each mover's box when it touches a static box. Anti-aliased text that spills
+  out of its card leaves half-transparent pixels in that layer, and re-blitting them double-blends: check with
+  `pygame.mask.from_surface(layer.subsurface(box), 254)` that the pixels under every text are opaque, else draw by hand.
+- Test pitfall: `pygame.display.get_surface()` returns the **same** object each time. A test that renders "cached" and
+  "uncached" into two calls of it compares the surface with itself and passes forever (the mutation test showed every
+  key mutation surviving). Render into a fresh `pygame.Surface(size)` per call.
+
 - Next step beyond this layer (needs a decision): `screen` keeps its pixels between frames,
   so repainting only the dynamic rectangle would remove the full-screen copy. It changes
   the contract between renderers (invalidate when another screen draws, on fullscreen

@@ -1396,7 +1396,7 @@ class PodiumRenderer:
         ped_col: tuple[int, int, int],
         rank_badge: str,
         scale: float,
-        bounds: list[pygame.Rect] | None = None,
+        bounds: _Bounds | None = None,
     ) -> None:
         ped_rect = pygame.Rect(ped_cx - ped_w // 2, ped_top, ped_w, ped_h)
 
@@ -1448,6 +1448,7 @@ class PodiumRenderer:
             bounds.append(badge_rect.inflate(sh, sh).move(sh // 2, sh // 2))
             bounds.append(r_rect)
             bounds.append(pts_rect)
+            bounds.texts += [r_rect, pts_rect]
 
     def _draw_slot_avatar(
         self,
@@ -1500,7 +1501,7 @@ class PodiumRenderer:
         ped_cx: int,
         ped_top: int,
         scale: float,
-        bounds: list[pygame.Rect] | None = None,
+        bounds: _Bounds | None = None,
     ) -> None:
         name_font = self._font(int(15 * scale), bold=True)
         name_surf = name_font.render(score.player.name, True, INK_DARK)
@@ -1527,6 +1528,7 @@ class PodiumRenderer:
             sh = max(1, int(2 * scale))
             bounds.append(name_rect.inflate(sh, sh).move(sh // 2, sh // 2))
             bounds.append(name_surf.get_rect(center=name_rect.center))
+            bounds.texts.append(name_surf.get_rect(center=name_rect.center))
 
     @staticmethod
     def _others_of(
@@ -1580,6 +1582,7 @@ class PodiumRenderer:
         w: int,
         h: int,
         scale: float,
+        bounds: _Bounds | None = None,
     ) -> None:
         # Footer with Captain prompt ("[A] Volver al Lobby")
         foot_rect = self._footer_rect(w, h, scale)
@@ -1591,21 +1594,27 @@ class PodiumRenderer:
             shadow_offset=max(2, int(3 * scale)),
             border_width=max(2, int(2 * scale)),
         )
+        crown_size = int(14 * scale)
         draw_crown_icon(
             screen,
             (foot_rect.x + int(18 * scale), foot_rect.centery),
-            size=int(14 * scale),
+            size=crown_size,
         )
         foot_surf = self._font(int(13 * scale), bold=True).render(
             "[A] Volver al Lobby", True, INK_DARK
         )
-        screen.blit(
-            foot_surf,
-            foot_surf.get_rect(
-                left=foot_rect.x + int(36 * scale),
-                centery=foot_rect.centery,
-            ),
+        foot_text = foot_surf.get_rect(
+            left=foot_rect.x + int(36 * scale),
+            centery=foot_rect.centery,
         )
+        screen.blit(foot_surf, foot_text)
+        if bounds is not None:
+            # Con escalas diminutas la corona y el texto se salen de la tarjeta.
+            reach = max(6, crown_size // 2) + max(5, int(crown_size * 0.7)) + 4
+            crown_cx, crown_cy = foot_rect.x + int(18 * scale), foot_rect.centery
+            bounds.append(pygame.Rect(crown_cx - reach, crown_cy - reach, 2 * reach, 2 * reach))
+            bounds.append(foot_text)
+            bounds.texts.append(foot_text)
 
     # --- camino con caché ---
 
@@ -1637,7 +1646,7 @@ class PodiumRenderer:
         _draw_neobrutalist_background(scene, w, h)
         slot_boxes: list[tuple[pygame.Rect, pygame.Rect]] = []
         for target in (scene, fg):
-            tb: list[pygame.Rect] = []
+            tb = _Bounds()
             slot_boxes = []
             for score, ped_cx, ped_h, ped_col, rank_badge in slots:
                 ped_top = ground_y - ped_h
@@ -1647,14 +1656,18 @@ class PodiumRenderer:
                 n1 = len(tb)
                 self._draw_name_badge(target, score, ped_cx, ped_top, scale, tb)
                 slot_boxes.append((_union(tb[n0:n1]), _union(tb[n1:])))
-            self._draw_footer(target, w, h, scale)
+            f0 = len(tb)
+            self._draw_footer(target, w, h, scale, tb)
+            footer_parts = tb[f0:]
             bounds = tb
         footer = self._footer_rect(w, h, scale)
         sh = max(2, int(3 * scale))
-        footer_box = footer.inflate(sh, sh).move(sh // 2, sh // 2)
+        footer_box = _union([footer.inflate(sh, sh).move(sh // 2, sh // 2), *footer_parts])
         bounds.append(footer_box)
         entry = None
-        if self._motion_clear(slots, ground_y, slot_boxes, footer_box, w, scale):
+        if self._motion_clear(slots, ground_y, slot_boxes, footer_box, w, scale) and _opaque_under(
+            fg, bounds.texts
+        ):
             if pygame.display.get_surface():
                 scene = scene.convert()
                 fg = fg.convert_alpha()
@@ -1744,6 +1757,30 @@ class PodiumRenderer:
             self._draw_slot_avatar(screen, score, ped_cx, ground_y - ped_h, now, live, scale,
                                    greetings)
         self._draw_others(screen, slots, players, w, ground_y, now, scale, greetings)
+
+
+class _Bounds(list):
+    """Cajas de lo estático del podio; ``texts`` son las de los textos."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.texts: list[pygame.Rect] = []
+
+
+def _opaque_under(layer: pygame.Surface, rects: list[pygame.Rect]) -> bool:
+    """¿Todos los píxeles de la capa bajo cada texto son opacos?
+
+    Un texto suavizado sobre un píxel transparente deja un píxel a medias, y al volver a
+    pegarlo sobre el confeti se mezclaría dos veces. Pasa cuando el texto se sale de su tarjeta.
+    """
+    bounds = layer.get_rect()
+    for rect in rects:
+        area = rect.clip(bounds)
+        if area.width and area.height:
+            opaque = pygame.mask.from_surface(layer.subsurface(area), 254)
+            if opaque.count() != area.width * area.height:
+                return False
+    return True
 
 
 def _union(rects: list[pygame.Rect]) -> pygame.Rect:

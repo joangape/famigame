@@ -25,7 +25,11 @@ from src.state import PLAYER_COLORS, PLAYER_SHAPES, Player
 SIZES = [
     (1280, 720), (1920, 1080), (960, 540), (800, 600), (640, 360), (1024, 768),
     (1600, 600), (400, 300), (1280, 900),
+    # Escalas diminutas y formatos raros: aquí fallan las comprobaciones de solape.
+    (320, 200), (240, 180), (160, 120), (2000, 300), (1280, 200), (700, 240),
 ]
+# Cambios de tamaño en un solo eje: cada campo de la clave por separado.
+RESIZES = [(1280, 720), (1600, 720), (1280, 720), (1280, 900), (1280, 720)]
 # Los avatares parpadean cuando t % 3.6 > 3.45.
 TIMES = [0.0, 0.37, 1.1, 2.9, 3.6 * 7 + 3.5, 12.345]
 
@@ -66,9 +70,10 @@ def _info(title="¡PULSA RÁPIDO!", subtitle="Reflejos y Velocidad", instruction
 
 
 def _screen(size):
-    screen = pygame.display.get_surface()
-    if screen.get_size() != size:
-        screen = pygame.display.set_mode(size)
+    """Una superficie nueva cada vez: dos llamadas nunca comparten píxeles."""
+    if pygame.display.get_surface().get_size() != size:
+        pygame.display.set_mode(size)
+    screen = pygame.Surface(size)
     screen.fill((1, 2, 3))
     return screen
 
@@ -84,6 +89,15 @@ def test_background_cached_equals_drawn(size):
     plain = pygame.Surface(size)
     screens._draw_neobrutalist_background_uncached(plain, *size)
     for _ in range(2):  # la segunda vez sale de la caché
+        screen = _screen(size)
+        screens._draw_neobrutalist_background(screen, *size)
+        assert _bytes(screen) == _bytes(plain)
+
+
+def test_background_two_sizes_do_not_mix():
+    for size in RESIZES + [(960, 540), (1280, 720)]:
+        plain = pygame.Surface(size)
+        screens._draw_neobrutalist_background_uncached(plain, *size)
         screen = _screen(size)
         screens._draw_neobrutalist_background(screen, *size)
         assert _bytes(screen) == _bytes(plain)
@@ -141,7 +155,7 @@ def test_intro_each_text_invalidates(change):
 
 def test_intro_resolution_change_and_back():
     cached, plain = _intro(True, _info()), _intro(False, _info())
-    for size in [(1280, 720), (960, 540), (1280, 720), (1920, 1080), (960, 540)]:
+    for size in RESIZES + [(960, 540), (1280, 720)]:
         a, b = _screen(size), _screen(size)
         plain.render(a, [], 0.0, 1.0)
         cached.render(b, [], 0.0, 1.0)
@@ -180,7 +194,7 @@ def test_countdown_equals_uncached(size, count):
 def test_countdown_resolution_change_and_back():
     plain, cached = CountdownRenderer(), CountdownRenderer()
     plain.scene_cache_enabled = False
-    for size in [(1280, 720), (960, 540), (1280, 720), (1920, 1080)]:
+    for size in RESIZES + [(960, 540), (1280, 720)]:
         a, b = _screen(size), _screen(size)
         plain.render(a, [], 0.5, 2.5)
         cached.render(b, [], 0.5, 2.5)
@@ -251,13 +265,6 @@ def test_results_team_banner(size, success, stars):
         _same_board(plain, cached, size, players, now)
 
 
-def _flip(r, **fields):
-    r.render(_screen((1280, 720)), r_players, 0.0)
-
-
-r_players = _players(4)
-
-
 @pytest.mark.parametrize("what", ["name", "round", "total", "final", "team_stars", "team_success",
                                   "team_headline", "team_details", "hidden_score", "order"])
 def test_results_each_field_invalidates(what):
@@ -311,7 +318,7 @@ def test_results_cache_is_used_and_bounded():
 def test_results_resolution_change_and_back():
     players = _players(4)
     plain, cached = _board(False, players, TOTALS[:4]), _board(True, players, TOTALS[:4])
-    for size in [(1280, 720), (960, 540), (1280, 720), (1920, 1080), (960, 540)]:
+    for size in RESIZES + [(960, 540), (1280, 720)]:
         _same_board(plain, cached, size, players, 0.2)
 
 
@@ -392,7 +399,7 @@ def test_podium_cache_is_used_and_bounded():
 def test_podium_resolution_change_and_back():
     players = _players(3)
     plain, cached = _podium(False, players, [100, 80, 60]), _podium(True, players, [100, 80, 60])
-    for size in [(1280, 720), (960, 540), (1280, 720), (1920, 1080), (960, 540)]:
+    for size in RESIZES + [(960, 540), (1280, 720)]:
         a, b = _screen(size), _screen(size)
         plain.render(a, players, 2.0)
         cached.render(b, players, 2.0)
