@@ -78,6 +78,30 @@ slow and how to fix it), and §7–§9 of [docs/deploy-rpi.md](../../../docs/dep
 8. **The Pi:** measure only through `tools/perf/run_on_pi.sh` (it uses a separate copy,
    stops and restarts `famigame.service`). Never edit the installed game in `~/famigame`.
 
+## Working fast (read this: it saves hours)
+
+Measured on the 17-game campaign (2026-12): each target took 20-60 minutes of agent time and
+~15 more of verification, while the Pi was busy only ~1-2 minutes per target. **The time went
+to the PC**: the full suite ran serially (9-11 min, several times per target) and the
+mutation tests were run by hand, one mutation at a time (20-30 runs).
+
+- **Full suite: parallel, once.** `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .venv/bin/python -m pytest -q -n 8`
+  (pytest-xdist, in `requirements-dev.txt`; ~5 min instead of ~11). While iterating run only the
+  target's own test files (`tests/test_<target>*.py`, seconds). Run the whole suite **once**, at
+  the end, detached (`nohup ... > file &`) and poll the file with waits under 9 minutes.
+- **Mutation tests: automated and parallel.** `python tools/perf/mutate.py <file> <test files> --key "<exact
+  text of the key's comma-separated elements>"` removes each element of the key in its own temp copy of the
+  repo, runs the tests in parallel and lists the survivors (14 mutations in ~1 min). Use `--key`
+  once per tuple (nested tuples need their own `--key`) and `--mut "OLD=>NEW"` for custom mutations
+  (guards, bounds). Survivors are either equivalent mutants (a field derived from another one in
+  the key, something never drawn) or gaps in the tests: write the missing test (change that field
+  **alone**) and re-run. Run it once after your last code change.
+- **Pixel gate:** `tools/perf/check_game.sh <id|screens|all>` takes ~1 min.
+- **Pi:** only the Pi measurements are serial (two benches at once corrupt each other), and they are
+  short. Do not poll with `pgrep -f` on a pattern that matches your own command.
+- **Do not repeat work:** the orchestrator that verifies your branch re-runs the pixel gate and one Pi
+  measurement; it only needs your report, not a second full suite if you already ran it on the final commit.
+
 ## Tools
 
 ```bash
@@ -163,7 +187,7 @@ from the profile), confidence, risk, and the hotspot pattern it applies.
 
 1. Implement the smallest change that tests the hypothesis. Keep the code readable and
    follow the project's style. Comments explain *why* something is cached.
-2. Run the target's tests, then the full suite.
+2. Run the target's own tests while iterating (seconds); the full suite (`-n 8`) only once, at the end of the target.
 3. `bench.py run <target> --snapshot $S/after` → `bench.py compare $S/before $S/after`.
    Not identical → inspect `$S/after/diff/`. Fix it, or revert, or (only if the change is
    intended and invisible in play) ask the user to approve the difference.
@@ -181,11 +205,12 @@ Cache correctness checklist for every cache you add:
   and a full 1280×720 surface takes 3.7 MB.
 - `convert()`/`convert_alpha()` only when a display exists (tests run without one): see
   `LobbyRenderer._draw_background` in `src/host_ui.py`.
-- A test covers it when the logic is not trivial (cache hit, invalidation).
+- A test covers it when the logic is not trivial (cache hit, invalidation), and `tools/perf/mutate.py` shows no
+  survivor that is not a documented equivalent mutant.
 
 ### Phase 5 — Verify
 
-1. Full test suite: no new failures compared with Phase 0.
+1. Full test suite (`-n 8`, once): no new failures compared with Phase 0. Mutation survivors reviewed (`tools/perf/mutate.py`).
 2. Final `compare` against the Phase 1 snapshots: identical, or approved differences only.
    If shared modules changed, compare `all` against `before-all`.
 3. Final Pi measurement with the baseline command: `--json out/<slug>-after.json --label despues`.

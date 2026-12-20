@@ -3,10 +3,11 @@
 #
 #   tools/perf/check_game.sh sumo        # un minijuego (id sin «game:»)
 #   tools/perf/check_game.sh all         # todos los minijuegos y las pantallas genéricas
+#   tools/perf/check_game.sh screens     # solo las pantallas genéricas, con 2, 4 y 8 jugadores
 #
 # Compara, con 2, 4 y 8 jugadores, 16 capturas por juego (fotogramas 40, 80, ... 640) contra
 # tools/perf/out/campaign/base-p{2,4,8}/ (y base-screens/ con «all»), que se generaron con
-# el código de main antes de optimizar. Sale con código 1 si algo difiere, y deja las
+# el código de main antes de optimizar. «screens» usa base-screens-p{2,4,8}/ (6 pantallas x 16). Sale con código 1 si algo difiere, y deja las
 # máscaras de diferencias (negro = distinto) en la carpeta temporal que imprime.
 set -euo pipefail
 
@@ -28,8 +29,12 @@ STATUS=0
 
 for N in 2 4 8; do
   BEFORE=$BASE/base-p$N
+  [[ $ID == screens ]] && BEFORE=$BASE/base-screens-p$N
   [[ -d $BEFORE ]] || { echo "Falta la referencia $BEFORE"; exit 2; }
-  if [[ $ID == all ]]; then
+  if [[ $ID == screens ]]; then
+    TARGET=screens
+    SRC=$BEFORE
+  elif [[ $ID == all ]]; then
     TARGET=games
     SRC=$BEFORE
   else
