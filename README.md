@@ -340,3 +340,9 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-025](harness/tasks/TASK-025-minigame-fishing.md)**: Minijuego Pesca (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-026](harness/tasks/TASK-026-minigame-moving-day.md)**: Minijuego cooperativo La Mudanza (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-027](harness/tasks/TASK-027-minigame-firefighters.md)**: Minijuego cooperativo Bomberos (IN_PROGRESS, pendiente de probar con móviles reales).
+- **[TASK-030](harness/tasks/TASK-030-controller-bigger-buttons.md)**: Botones del mando más grandes, incluida la cruceta (TODO).
+- **[TASK-031](harness/tasks/TASK-031-bomb-dodge-idle-penalty.md)**: Bomb Dodge: penalizar quedarse quieto (TODO).
+- **[TASK-032](harness/tasks/TASK-032-podium-longer.md)**: Mostrar el podio por más tiempo (TODO).
+- **[TASK-033](harness/tasks/TASK-033-remember-players.md)**: Recordar jugadores en la Pi, con desplegable en el mando (TODO).
+- **[TASK-034](harness/tasks/TASK-034-minigame-volleyball.md)**: Minijuego Voleibol (TODO).
+- **[TASK-035](harness/tasks/TASK-035-minigame-build-house.md)**: Minijuego cooperativo Construir la casa (TODO).

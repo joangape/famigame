@@ -1,6 +1,6 @@
 # EPIC-03: Host Display & Lobby System
 
-- **Status**: DONE
+- **Status**: IN_PROGRESS
 - **Priority**: P0
 
 ## Descripción
@@ -17,3 +17,7 @@ Crear la vista principal emitida por la salida HDMI de la Raspberry Pi hacia la 
    - [x] Cuenta atrás: 3, 2, 1... ¡YA!
    - [x] Pantalla de resultados tras cada minijuego y tabla de clasificación global (Leaderboard).
    - [x] Podio final tras una ronda completa de minijuegos.
+
+## Tareas del Epic
+
+- [ ] **[TASK-032: Mostrar el podio por más tiempo](../tasks/TASK-032-podium-longer.md)** (TODO): Mostrar el podio por más tiempo.

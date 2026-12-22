@@ -1,6 +1,6 @@
 # EPIC-05: Minigames Engine & Initial Minigames
 
-- **Status**: DONE
+- **Status**: IN_PROGRESS
 - **Priority**: P1
 
 ## Descripción
@@ -52,6 +52,7 @@ Clase base abstracta (`abc.ABC`) que estandariza los métodos requeridos para cu
   - Partido por equipos sorteados; gana el primero que marque 3 goles.
 - [x] **[TASK-015: Minijuego Pelea de Tanques](../tasks/TASK-015-minigame-tank-battle.md)** (DONE):
   - Todos contra todos en un mapa con paredes aleatorias; gana el último en pie.
+- [ ] **[TASK-031: Bomb Dodge: penalizar quedarse quieto](../tasks/TASK-031-bomb-dodge-idle-penalty.md)** (TODO): Bomb Dodge: penalizar quedarse quieto.
 
 ---
 
