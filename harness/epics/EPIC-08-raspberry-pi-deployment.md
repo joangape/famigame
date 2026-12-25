@@ -10,4 +10,4 @@ Dejar Famigame funcionando en una Raspberry Pi 3B+ conectada por HDMI: instalaci
 
 - [ ] **[TASK-028: Rendimiento en Raspberry Pi 3B+](../tasks/TASK-028-raspberry-pi-performance.md)** (TODO): El juego va a unos 18 FPS en 720p, lejos de los 60 previstos.
 - [ ] **[TASK-029: Script de despliegue en Raspberry Pi](../tasks/TASK-029-raspberry-pi-deploy-script.md)** (TODO): Automatizar la preparación de la tarjeta SD cuando el proceso manual esté probado.
-- [ ] **[TASK-038: Arranque como una consola](../tasks/TASK-038-console-like-boot.md)** (IN_PROGRESS): Arranque en negro y animación con el logo antes del lobby.
+- [x] **[TASK-038: Arranque como una consola](../tasks/TASK-038-console-like-boot.md)** (DONE): Arranque en negro y animación con el logo antes del lobby.

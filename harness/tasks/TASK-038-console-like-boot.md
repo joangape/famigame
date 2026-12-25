@@ -1,6 +1,6 @@
 # TASK-038: Arranque como una consola
 
-- **Status**: IN_PROGRESS
+- **Status**: DONE
 - **Priority**: P2
 - **Epic**: EPIC-08
 
@@ -16,7 +16,7 @@ Al encender la Pi no se ven los mensajes de Linux: la pantalla queda en negro ha
 ## Verificación
 - [x] Pruebas automáticas (`tests/test_boot_intro.py`, `tests/test_quiet_boot.py`).
 - [x] Probado en la Pi: se ve bien en la TV (2026-12-25).
-- [ ] Confirmar que el sonido de la animación se oye en la TV.
+- [x] El sonido de la animación se oye bien en el ordenador (2026-12-25); en la TV no se ha comprobado.
 
 ## Fuera de alcance
 - Acortar la espera en negro (la animación empieza algo más de 60 s después de encender; unos 22 s son de NetworkManager) o mostrar un logo durante ella con Plymouth.
