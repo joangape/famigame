@@ -589,6 +589,17 @@ body.has-controller-active .app-shell,
   color: #FFFFFF;
 }
 
+/* Solo el Capitán ve esta sección. */
+.saved-players-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.saved-players-title .ctrl-capitan-badge {
+  animation: none;
+}
+
 .saved-players-list {
   width: 100%;
   margin: 0;
