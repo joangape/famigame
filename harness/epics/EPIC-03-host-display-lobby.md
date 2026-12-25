@@ -20,4 +20,5 @@ Crear la vista principal emitida por la salida HDMI de la Raspberry Pi hacia la 
 
 ## Tareas del Epic
 
-- [ ] **[TASK-032: Mostrar el podio por más tiempo](../tasks/TASK-032-podium-longer.md)** (TODO): Mostrar el podio por más tiempo.
+- [x] **[TASK-032: Mostrar el podio por más tiempo](../tasks/TASK-032-podium-longer.md)** (DONE, descartada): Mostrar el podio por más tiempo.
+- [ ] **[TASK-037: Histórico de jugadores y podio histórico](../tasks/TASK-037-player-history.md)** (TODO): Histórico de jugadores y podio histórico.
