@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#FFF8E7">
   <title>FAMIGAME — Mando Móvil</title>
-  <link rel="stylesheet" href="/style.css?v=7">
+  <link rel="stylesheet" href="/style.css?v=8">
 </head>
 <body>
   <main class="app-shell">
@@ -61,10 +61,10 @@
         <span id="ctrl-role-text">👑 Eres el Capitán</span>
         <div class="ctrl-capitan-actions">
           <button id="ctrl-pause-btn" class="retro-btn btn-pill btn-secondary" type="button" aria-label="Pausa" hidden>
-            <span class="btn-icon">⏸</span> <span class="btn-text">Pausa</span>
+            <svg class="btn-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" stroke-width="3.4"/></svg> <span class="btn-text">Pausa</span>
           </button>
           <button id="ctrl-role-fullscreen-btn" class="retro-btn btn-pill btn-mint" type="button" aria-label="Pantalla completa" hidden>
-            <span class="btn-icon">⛶</span> <span class="btn-text">Pantalla</span>
+            <svg class="btn-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg> <span class="btn-text">Pantalla</span>
           </button>
         </div>
       </div>
@@ -74,11 +74,11 @@
         <button id="ctrl-players-btn" class="player-pill" type="button" aria-label="Cambiar mi nombre y gestionar jugadores">
           <span id="ctrl-avatar" class="ctrl-mini-avatar" aria-hidden="true"></span>
           <span class="ctrl-player-info">
-            <span class="ctrl-badge-row">
-              <span id="ctrl-badge" class="ctrl-badge">JUGADOR #1</span>
-              <span class="ctrl-edit-icon" aria-hidden="true">✏️</span>
-            </span>
+            <span id="ctrl-badge" class="ctrl-badge">JUGADOR #1</span>
             <span id="ctrl-name" class="ctrl-name">Jugador 1</span>
+          </span>
+          <span class="ctrl-edit-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16"><path d="M2 14l.8-3.6L10.6 2.6a1.4 1.4 0 0 1 2 0l.8.8a1.4 1.4 0 0 1 0 2L5.6 13.2z"/></svg>
           </span>
         </button>
 
@@ -87,7 +87,7 @@
             <span class="btn-icon">👋</span> <span class="btn-text">Saludar</span>
           </button>
           <button id="ctrl-disconnect-btn" class="retro-btn btn-pill btn-secondary" type="button" aria-label="Desconectar">
-            ✕
+            <svg class="btn-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke-width="2.8"/></svg>
           </button>
         </div>
       </header>
@@ -100,19 +100,19 @@
         <div class="gamepad-wing dpad-wing">
           <div id="dpad" class="dpad" role="group" aria-label="Cruceta digital">
             <button id="dpad-up" class="dpad-btn dpad-up" data-dir="up" type="button" aria-label="Arriba">
-              <span class="dpad-arrow">▲</span>
+              <svg class="dpad-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l6 10H2z"/></svg>
             </button>
             <button id="dpad-left" class="dpad-btn dpad-left" data-dir="left" type="button" aria-label="Izquierda">
-              <span class="dpad-arrow">◀</span>
+              <svg class="dpad-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l6 10H2z"/></svg>
             </button>
             <div class="dpad-center" aria-hidden="true">
               <div class="dpad-center-well"></div>
             </div>
             <button id="dpad-right" class="dpad-btn dpad-right" data-dir="right" type="button" aria-label="Derecha">
-              <span class="dpad-arrow">▶</span>
+              <svg class="dpad-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l6 10H2z"/></svg>
             </button>
             <button id="dpad-down" class="dpad-btn dpad-down" data-dir="down" type="button" aria-label="Abajo">
-              <span class="dpad-arrow">▼</span>
+              <svg class="dpad-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3l6 10H2z"/></svg>
             </button>
           </div>
         </div>

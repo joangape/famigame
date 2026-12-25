@@ -484,7 +484,8 @@ body.has-controller-active .app-shell,
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  padding-bottom: 6px; /* sitio para la sombra del marco: overflow la recortaría */
   touch-action: none;
   -webkit-touch-callout: none;
   user-select: none;
@@ -524,7 +525,29 @@ body.has-controller-active .app-shell,
 }
 
 .ctrl-edit-icon {
-  font-size: 0.7rem;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-cream);
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.ctrl-edit-icon svg {
+  width: 12px;
+  height: 12px;
+  fill: var(--ink);
+}
+
+.player-pill:active .ctrl-edit-icon {
+  background: var(--sunny);
+  transform: translateY(2px);
+  box-shadow: none;
 }
 
 /* Gestión de jugadores: tapa el mando y se desplaza por su cuenta. */
@@ -610,20 +633,15 @@ body.has-controller-active .app-shell,
 .ctrl-player-info {
   display: flex;
   flex-direction: column;
-  line-height: 1.1;
+  line-height: 1.2;
   min-width: 0;
-}
-
-.ctrl-badge-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .ctrl-badge {
   font-size: 0.68rem;
   font-weight: 900;
   letter-spacing: 0.05em;
+  white-space: nowrap;
   color: var(--ink-muted);
 }
 
@@ -671,7 +689,6 @@ body.has-controller-active .app-shell,
   box-shadow: 0 3px 0 var(--ink);
   max-width: 100%;
   flex-shrink: 0;
-  margin-bottom: 2px;
 }
 
 .ctrl-role-banner:not(.is-capitan) {
@@ -713,6 +730,8 @@ body.has-controller-active .app-shell,
 }
 
 .ctrl-name {
+  margin-left: -2px;
+  padding-left: 2px; /* que overflow no recorte la J */
   font-size: 0.95rem;
   font-weight: 900;
   color: var(--ink);
@@ -741,6 +760,7 @@ body.has-controller-active .app-shell,
   gap: 4px;
   padding: 7px 12px;
   font-size: 0.82rem;
+  border-width: 3px;
   border-radius: var(--radius-pill);
   box-shadow: 0 3px 0 var(--ink);
   white-space: nowrap;
@@ -749,6 +769,27 @@ body.has-controller-active .app-shell,
 .btn-pill:active {
   transform: translateY(2px);
   box-shadow: 0 1px 0 var(--ink);
+}
+
+.btn-svg {
+  flex-shrink: 0;
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+}
+
+/* Mismo alto en los dos; el de salir es un círculo. */
+.ctrl-actions .btn-pill {
+  width: auto;
+  height: 38px;
+  padding-block: 0;
+}
+
+.ctrl-actions #ctrl-disconnect-btn {
+  width: 38px;
+  padding: 0;
 }
 
 /* Flota sobre la barra: si ocupara sitio, los botones cambiarían de tamaño al salir. */
@@ -781,7 +822,7 @@ body.has-controller-active .app-shell,
   background: #FFFDF8;
   border: var(--border-thick);
   border-radius: 28px;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-block);
   container-type: size;
   display: flex;
   flex-direction: column;
@@ -873,7 +914,14 @@ body.has-controller-active .app-shell,
 
 .dpad-center {
   grid-area: center;
-  background: #3B3E5B;
+  /* Las esquinas unen los bordes de los cuatro brazos. */
+  background:
+    linear-gradient(var(--ink), var(--ink)) 0 0 / 3px 3px,
+    linear-gradient(var(--ink), var(--ink)) 100% 0 / 3px 3px,
+    linear-gradient(var(--ink), var(--ink)) 0 100% / 3px 3px,
+    linear-gradient(var(--ink), var(--ink)) 100% 100% / 3px 3px,
+    #3B3E5B;
+  background-repeat: no-repeat;
   border: none;
   display: flex;
   align-items: center;
@@ -890,12 +938,17 @@ body.has-controller-active .app-shell,
 }
 
 .dpad-arrow {
-  color: #E2E4F0;
-  font-size: calc(var(--cell) * 0.28);
-  line-height: 1;
+  fill: #E2E4F0;
+  width: calc(var(--cell) * 0.26);
+  height: calc(var(--cell) * 0.26);
+  rotate: var(--arrow-turn, 0deg);
   pointer-events: none;
-  transition: transform 0.08s ease, color 0.08s ease;
+  transition: transform 0.08s ease, fill 0.08s ease;
 }
+
+.dpad-right { --arrow-turn: 90deg; }
+.dpad-down { --arrow-turn: 180deg; }
+.dpad-left { --arrow-turn: -90deg; }
 
 /* D-Pad Active States */
 .dpad-btn:active,
@@ -906,7 +959,7 @@ body.has-controller-active .app-shell,
 
 .dpad-btn:active .dpad-arrow,
 .dpad-btn.is-active .dpad-arrow {
-  color: var(--ink);
+  fill: var(--ink);
   transform: scale(1.2);
 }
 
@@ -989,7 +1042,7 @@ body.has-controller-active .app-shell,
   .controller-topbar {
     grid-column: 2;
     grid-row: 1;
-    padding: 2px 10px;
+    padding: 3px 10px 6px;
   }
 
   .ctrl-mini-avatar {
@@ -997,8 +1050,12 @@ body.has-controller-active .app-shell,
     height: 30px;
   }
 
-  .controller-topbar .btn-pill {
-    padding-block: 4px;
+  .ctrl-actions .btn-pill {
+    height: 32px;
+  }
+
+  .ctrl-actions #ctrl-disconnect-btn {
+    width: 32px;
   }
 
   .ctrl-role-banner {
