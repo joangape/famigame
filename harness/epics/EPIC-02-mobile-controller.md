@@ -26,5 +26,5 @@ Desarrollar la interfaz web táctil que se abrirá en el navegador de los móvil
 
 ## Tareas del Epic
 
-- [ ] **[TASK-030: Botones del mando más grandes](../tasks/TASK-030-controller-bigger-buttons.md)** (TODO): Botones del mando más grandes, incluida la cruceta.
+- [x] **[TASK-030: Botones del mando más grandes](../tasks/TASK-030-controller-bigger-buttons.md)** (DONE): Botones del mando más grandes, incluida la cruceta.
 - [ ] **[TASK-033: Recordar jugadores en la Pi](../tasks/TASK-033-remember-players.md)** (TODO): Recordar jugadores en la Pi, con desplegable en el mando.

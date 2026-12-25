@@ -466,6 +466,7 @@ body.has-controller-active .app-shell,
    ========================================================================== */
 
 #controller-screen {
+  position: relative;
   width: 100%;
   height: 100%;
   flex: 1;
@@ -662,8 +663,17 @@ body.has-controller-active .app-shell,
   box-shadow: 0 1px 0 var(--ink);
 }
 
+/* Flota sobre la barra: si ocupara sitio, los botones cambiarían de tamaño al salir. */
 .ctrl-toast {
-  align-self: center;
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  pointer-events: none;
   background: var(--sunny);
   color: var(--ink);
   font-size: 0.85rem;
@@ -684,25 +694,38 @@ body.has-controller-active .app-shell,
   border: var(--border-thick);
   border-radius: 28px;
   box-shadow: var(--shadow-card);
-  padding: 24px 18px;
+  container-type: size;
   display: flex;
   flex-direction: column;
-  justify-content: space-evenly;
-  align-items: center;
-  gap: 20px;
   min-height: 0;
   touch-action: none;
   box-sizing: border-box;
   overflow: hidden;
 }
 
+/* --cell es el lado de una celda de la cruceta: 87px, o menos si no cabe.
+   En vertical hay que sumar 3 celdas, un botón (1.24 celdas) y los márgenes. */
 .gamepad-wing {
+  --cell: min(87px, (100cqw - 16px) / 3, (100cqh - 56px) / 4.25);
+  --action-size: calc(var(--cell) * 1.2414);
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   z-index: 2;
   touch-action: none;
+}
+
+.dpad-wing {
+  flex-shrink: 0;
+  padding: 16px 8px 14px;
+}
+
+.action-wing {
+  flex: 1;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* ==========================================================================
@@ -715,8 +738,8 @@ body.has-controller-active .app-shell,
     ".    up    ."
     "left center right"
     ".    down  .";
-  grid-template-columns: repeat(3, 58px);
-  grid-template-rows: repeat(3, 58px);
+  grid-template-columns: repeat(3, var(--cell));
+  grid-template-rows: repeat(3, var(--cell));
   position: relative;
   filter: drop-shadow(0 6px 0 var(--ink));
   touch-action: none;
@@ -729,7 +752,6 @@ body.has-controller-active .app-shell,
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.1rem;
   cursor: pointer;
   touch-action: none;
   transition: background-color 0.08s ease, transform 0.05s ease;
@@ -772,8 +794,8 @@ body.has-controller-active .app-shell,
 }
 
 .dpad-center-well {
-  width: 22px;
-  height: 22px;
+  width: calc(var(--cell) * 0.38);
+  height: calc(var(--cell) * 0.38);
   background: #2B2D42;
   border-radius: 50%;
   border: 2px solid #50547A;
@@ -781,7 +803,7 @@ body.has-controller-active .app-shell,
 
 .dpad-arrow {
   color: #E2E4F0;
-  font-size: 1rem;
+  font-size: calc(var(--cell) * 0.28);
   line-height: 1;
   pointer-events: none;
   transition: transform 0.08s ease, color 0.08s ease;
@@ -805,55 +827,112 @@ body.has-controller-active .app-shell,
    ========================================================================== */
 
 .action-cluster {
-  position: relative;
-  width: 220px;
-  height: 90px;
+  width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: stretch;
   touch-action: none;
 }
 
+/* El botón es la zona táctil: B ocupa la mitad izquierda y A la derecha.
+   El círculo visible es .action-btn-face. */
 .action-btn {
-  position: absolute;
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
-  border: var(--border-thick);
-  box-shadow: 0 6px 0 var(--ink);
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 1.6rem;
-  font-weight: 900;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: none;
-  transition: transform 0.05s ease, box-shadow 0.05s ease, filter 0.08s ease;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.btn-action-b {
-  left: 20px;
-  bottom: 8px;
+.action-btn-face {
+  flex-shrink: 0;
+  width: var(--action-size);
+  height: var(--action-size);
+  border-radius: 50%;
+  border: var(--border-thick);
+  box-shadow: 0 6px 0 var(--ink);
+  font-family: var(--font-display);
+  font-size: calc(var(--action-size) * 0.36);
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: transform 0.05s ease, box-shadow 0.05s ease, filter 0.08s ease;
+}
+
+.btn-action-b .action-btn-face {
   background: var(--coral);
   color: #FFFFFF;
 }
 
-.btn-action-a {
-  right: 20px;
-  top: 8px;
+.btn-action-a .action-btn-face {
   background: var(--mint);
   color: var(--ink);
 }
 
-.action-btn:active,
-.action-btn.is-active {
+.action-btn:active .action-btn-face,
+.action-btn.is-active .action-btn-face {
   transform: translateY(4px);
   box-shadow: 0 2px 0 var(--ink);
   filter: brightness(0.92);
+}
+
+/* Móvil apaisado: barras en una sola fila, cruceta a la izquierda y A/B a la derecha. */
+@media (orientation: landscape) and (max-height: 520px) {
+  body.has-controller-active .app-shell,
+  .app-shell:has(#controller-screen:not([hidden])) {
+    max-width: none;
+  }
+
+  /* !important: app.js pone display: flex en línea. */
+  #controller-screen:not([hidden]):not(.is-hidden) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .controller-topbar {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 2px 10px;
+  }
+
+  .ctrl-mini-avatar {
+    width: 30px;
+    height: 30px;
+  }
+
+  .controller-topbar .btn-pill {
+    padding-block: 4px;
+  }
+
+  .ctrl-role-banner {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .gamepad-surface {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    height: 100%;
+    flex-direction: row;
+  }
+
+  .gamepad-wing {
+    --cell: min(87px, (100cqh - 18px) / 3, (100cqw - 72px) / 5.5);
+    --action-size: min(108px, 100cqh - 24px, (100cqw - 72px) / 5.5 * 1.2414);
+  }
+
+  .dpad-wing {
+    padding: 4px 20px 10px;
+  }
 }
 
 @media (max-width: 420px) {

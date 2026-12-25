@@ -62,12 +62,15 @@
     // Ignore storage restrictions
   }
 
+  // A y B: dos pulsos cortos (vibra, pausa, vibra). Por debajo de unos 30 ms
+  // muchos móviles Android apenas mueven el motor y no se nota.
+  const ACTION_BUTTON_VIBRATION = [45, 40, 35];
   let alertVibrationUntil = 0;
 
-  // Un número es el toque breve de un botón; una lista es un aviso del juego,
-  // que los toques no deben cortar (cada vibrate() cancela el anterior).
-  function vibrate(ms = 15) {
-    if (Array.isArray(ms)) {
+  // Los avisos del juego (isAlert) no los deben cortar los toques de los
+  // botones: cada vibrate() cancela el anterior.
+  function vibrate(ms = 15, isAlert = false) {
+    if (isAlert) {
       alertVibrationUntil = Date.now() + ms.reduce((total, part) => total + part, 0);
     } else if (Date.now() < alertVibrationUntil) {
       return;
@@ -348,7 +351,7 @@
     }
 
     if (isPressed) {
-      vibrate(18);
+      vibrate(ACTION_BUTTON_VIBRATION);
     }
 
     sendWs({
@@ -616,7 +619,7 @@
         // Eco inmediato: la tele mide así el retardo de este móvil.
         sendWs({ type: "ping_rtt", id: data.id });
       } else if (data.type === "haptic") {
-        vibrate(data.pattern);
+        vibrate(data.pattern, true);
       } else if (data.type === "sfx") {
         playSfx(data.name);
       } else if (data.type === "fullscreen_toggled") {
