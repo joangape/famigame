@@ -1,6 +1,6 @@
 # TASK-033: Recordar jugadores en la Pi
 
-- **Status**: IN_PROGRESS
+- **Status**: DONE
 - **Priority**: P2
 - **Epic**: EPIC-02
 
@@ -52,4 +52,4 @@ La Pi guarda los nombres de los jugadores que se han conectado y el mando ofrece
 - [x] Pruebas de persistencia, de comparación de nombres y del protocolo.
 
 ## Verificación
-- [ ] Probado con dos móviles reales y la Pi, incluido un reinicio.
+- [x] Probado con dos móviles reales y la Pi, incluido un reinicio.

@@ -27,5 +27,5 @@ Desarrollar la interfaz web táctil que se abrirá en el navegador de los móvil
 ## Tareas del Epic
 
 - [x] **[TASK-030: Botones del mando más grandes](../tasks/TASK-030-controller-bigger-buttons.md)** (DONE): Botones del mando más grandes, incluida la cruceta.
-- [ ] **[TASK-033: Recordar jugadores en la Pi](../tasks/TASK-033-remember-players.md)** (IN_PROGRESS, pendiente de probar con móviles reales y la Pi): Recordar jugadores en la Pi, con desplegable en el mando.
+- [x] **[TASK-033: Recordar jugadores en la Pi](../tasks/TASK-033-remember-players.md)** (DONE): Recordar jugadores en la Pi, con desplegable en el mando.
 - [ ] **[TASK-036: Borrar y renombrar jugadores](../tasks/TASK-036-manage-players.md)** (TODO): Borrar y renombrar jugadores desde el mando.
