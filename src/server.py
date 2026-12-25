@@ -13,7 +13,16 @@ import time
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from src.state import LobbyState, Player
+from src.state import JoinRejected, LobbyState, Player
+
+JOIN_REJECTED_MESSAGES = {
+    "name_taken": "«{name}» ya está registrado. Si eres tú, elígelo en la lista; si no, "
+    "cámbialo un poco (por ejemplo, «{name} 2»).",
+    "already_connected": "«{name}» ya está conectado desde otro dispositivo. "
+    "Espera un momento y vuelve a intentarlo.",
+    "unknown_player": "La tele no conoce a ese jugador. Entra como jugador nuevo.",
+    "game_in_progress": "La partida ya ha empezado. Entra cuando vuelva a la pantalla de inicio.",
+}
 
 # Cada medida de retardo son varios pings seguidos, para descartar los picos.
 PING_BURST = 3
@@ -138,6 +147,22 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
 
     active_connections: dict[web.WebSocketResponse, Player] = {}
 
+    # Mandos en la pantalla de entrada, que ven la lista de jugadores al día.
+    watchers: set[web.WebSocketResponse] = set()
+
+    async def send_known_players(targets: list[web.WebSocketResponse]) -> None:
+        payload = {
+            "type": "known_players",
+            "players": state.known_players(),
+            "suggested_name": state.registry.suggest_name(),
+        }
+        for ws_conn in targets:
+            if not ws_conn.closed:
+                try:
+                    await ws_conn.send_json(payload)
+                except Exception:
+                    pass
+
     async def broadcast_roles() -> None:
         cap_id = state.get_capitan_id()
         cap_name = ""
@@ -224,27 +249,39 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                         continue
 
                     msg_type = msg_data.get("type")
-                    if msg_type == "join":
+                    if msg_type == "watch_players" and current_player is None:
+                        watchers.add(ws)
+                        await send_known_players([ws])
+                    elif msg_type == "join":
                         if current_player is None:
                             raw_name = msg_data.get("name", "")
-                            previous_id = msg_data.get("previous_id")
-                            current_player = state.add_player(
-                                raw_name if isinstance(raw_name, str) else "",
-                                previous_id=previous_id if isinstance(previous_id, str) else None,
-                            )
-                            if current_player is None:
+                            try:
+                                current_player = state.add_player(
+                                    raw_name if isinstance(raw_name, str) else "",
+                                    known=msg_data.get("known") is True,
+                                )
+                            except JoinRejected as rejection:
+                                if ws in watchers:  # que decida con la lista al día
+                                    await send_known_players([ws])
                                 await ws.send_json(
                                     {
                                         "type": "join_rejected",
-                                        "message": "La partida ya ha empezado. Entra cuando vuelva a la pantalla de inicio.",
+                                        "reason": rejection.reason,
+                                        "message": JOIN_REJECTED_MESSAGES[rejection.reason].format(
+                                            name=rejection.name
+                                        ),
                                     }
                                 )
                                 continue
                             active_connections[ws] = current_player
+                            watchers.discard(ws)
+                            # En otro hilo: escribir en la SD no debe frenar los mandos.
+                            asyncio.get_running_loop().run_in_executor(None, state.registry.save)
                         await ws.send_json(
                             {"type": "joined", "player": current_player.to_dict()}
                         )
                         await broadcast_roles()
+                        await send_known_players(list(watchers))
                     elif msg_type == "ping" and current_player is not None:
                         state.trigger_ping(current_player.id)
                         await ws.send_json(
@@ -294,9 +331,11 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                     break
         finally:
             active_connections.pop(ws, None)
+            watchers.discard(ws)
             pending_pings.pop(ws, None)
             if current_player is not None:
                 state.remove_player(current_player.id)
+                await send_known_players(list(watchers))
                 await broadcast_roles()
 
         return ws

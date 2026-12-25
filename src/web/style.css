@@ -235,7 +235,7 @@ body.has-controller-active .app-shell,
 
 .retro-input {
   width: 100%;
-  background: var(--bg-cream);
+  background-color: var(--bg-cream);
   color: var(--ink);
   font-family: inherit;
   font-size: 1.15rem;
@@ -250,13 +250,24 @@ body.has-controller-active .app-shell,
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
+.retro-select {
+  -webkit-appearance: none;
+  appearance: none;
+  text-overflow: ellipsis;
+  padding-right: 44px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 9'%3E%3Cpath d='M1.5 1.5 7 7l5.5-5.5' fill='none' stroke='%232B2D42' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+  background-size: 14px 9px;
+}
+
 .retro-input::placeholder {
   color: #8D90A6;
   font-weight: 700;
 }
 
 .retro-input:focus {
-  background: #FFFFFF;
+  background-color: #FFFFFF;
   box-shadow: 0 0 0 4px var(--sunny);
 }
 

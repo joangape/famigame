@@ -277,6 +277,9 @@ tar -cz --exclude=__pycache__ main.py requirements.txt src |
   ssh famigame@<ip> 'tar -xz -C famigame && sudo systemctl restart famigame'
 ```
 
+Los jugadores recordados están en `~/.local/share/famigame/players.json`, fuera de la carpeta del
+código, así que actualizar no los borra.
+
 Si cambia `requirements.txt`: `famigame/.venv/bin/pip install -r famigame/requirements.txt` en la Pi.
 Para probar a mano un cambio hay que **parar el servicio** antes (`sudo systemctl stop famigame`),
 porque dos procesos no pueden usar a la vez la pantalla ni el sonido.

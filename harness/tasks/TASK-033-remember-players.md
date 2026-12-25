@@ -1,6 +1,6 @@
 # TASK-033: Recordar jugadores en la Pi
 
-- **Status**: TODO
+- **Status**: IN_PROGRESS
 - **Priority**: P2
 - **Epic**: EPIC-02
 
@@ -31,6 +31,7 @@ La Pi guarda los nombres de los jugadores que se han conectado y el mando ofrece
 ### Persistencia
 - El nombre se guarda al entrar con éxito, no al escribirlo.
 - Fichero JSON fuera de la carpeta del código, para que sobreviva a las actualizaciones, con un formato ampliable (TASK-036 y TASK-037).
+- Está en `~/.local/share/famigame/players.json` (se cambia con `--players-file`). El orden de la lista es la antigüedad: no se guardan fechas, porque la Pi sin red no tiene la hora.
 - Escritura atómica, para que un corte de corriente no lo corrompa. Si está dañado, se aparta y el juego arranca con la lista vacía.
 - Un fallo al guardar no impide jugar.
 
@@ -40,15 +41,15 @@ La Pi guarda los nombres de los jugadores que se han conectado y el mando ofrece
 - Recordar color y forma.
 
 ## Criterios de Aceptación
-- [ ] Los nombres persisten tras reiniciar la Pi y tras actualizar el código.
-- [ ] El mando muestra un desplegable con los jugadores conocidos y permite registrar uno nuevo.
-- [ ] Registrar como nuevo un nombre existente se rechaza, también si solo cambian mayúsculas, tildes o espacios.
-- [ ] Un jugador ya conectado aparece marcado y no puede entrar desde otro dispositivo.
-- [ ] Aceptar sin escribir aplica y registra el nombre genérico ofrecido.
-- [ ] Un móvil que ya jugó muestra su nombre seleccionado y entra con un toque.
-- [ ] Quien se desconecta en plena partida puede volver a ella.
-- [ ] Un fichero dañado o que no se puede escribir no impide jugar.
-- [ ] Pruebas de persistencia, de comparación de nombres y del protocolo.
+- [x] Los nombres persisten tras reiniciar la Pi y tras actualizar el código.
+- [x] El mando muestra un desplegable con los jugadores conocidos y permite registrar uno nuevo.
+- [x] Registrar como nuevo un nombre existente se rechaza, también si solo cambian mayúsculas, tildes o espacios.
+- [x] Un jugador ya conectado aparece marcado y no puede entrar desde otro dispositivo.
+- [x] Aceptar sin escribir aplica y registra el nombre genérico ofrecido.
+- [x] Un móvil que ya jugó muestra su nombre seleccionado y entra con un toque.
+- [x] Quien se desconecta en plena partida puede volver a ella.
+- [x] Un fichero dañado o que no se puede escribir no impide jugar.
+- [x] Pruebas de persistencia, de comparación de nombres y del protocolo.
 
 ## Verificación
 - [ ] Probado con dos móviles reales y la Pi, incluido un reinicio.

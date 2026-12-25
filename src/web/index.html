@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#FFF8E7">
   <title>FAMIGAME — Mando Móvil</title>
-  <link rel="stylesheet" href="/style.css?v=5">
+  <link rel="stylesheet" href="/style.css?v=6">
 </head>
 <body>
   <main class="app-shell">
@@ -25,16 +25,21 @@
       <div class="retro-card connect-card">
         <div class="card-sticker" aria-hidden="true">🎮 MANDO MÓVIL</div>
         <h1 id="connect-title" class="card-title">¡Únete a la partida!</h1>
-        <p class="card-subtitle">Escribe tu nombre o entra directo para aparecer en la tele.</p>
+        <p class="card-subtitle">Elige quién eres para aparecer en la tele.</p>
 
-        <div class="field-group">
-          <label for="player-name" class="field-label">Tu apodo</label>
+        <div id="known-player-group" class="field-group" hidden>
+          <label for="known-player" class="field-label">¿Quién eres?</label>
+          <select id="known-player" class="retro-input retro-select"></select>
+        </div>
+
+        <div id="new-player-group" class="field-group">
+          <label for="player-name" class="field-label">Tu nombre</label>
           <input
             id="player-name"
             class="retro-input"
             type="text"
             maxlength="16"
-            placeholder="Tu apodo (opcional)"
+            placeholder="Tu nombre"
             autocomplete="nickname"
             enterkeyhint="go"
           >
@@ -150,6 +155,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

@@ -338,7 +338,7 @@ def test_rtt_keeps_the_best_recent_sample_and_resets_on_rejoin():
 
     state.set_roster_locked(True)
     state.remove_player(player.id)
-    back = state.add_player("Ana", previous_id=player.id)
+    back = state.add_player("Ana", known=True)
     assert back.rtt is None
 
 

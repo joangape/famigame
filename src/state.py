@@ -6,6 +6,8 @@ import threading
 import time
 from typing import Callable
 
+from src.player_registry import PlayerRegistry, clean_name, name_key
+
 VALID_DIRECTIONS = ("up", "down", "left", "right", "none")
 VALID_BUTTONS = ("a", "b")
 
@@ -61,8 +63,18 @@ class Player:
         }
 
 
+class JoinRejected(Exception):
+    """reason: name_taken, already_connected, unknown_player o game_in_progress."""
+
+    def __init__(self, reason: str, name: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.name = name
+
+
 class LobbyState:
-    def __init__(self) -> None:
+    def __init__(self, registry: PlayerRegistry | None = None) -> None:
+        self.registry = registry or PlayerRegistry()
         self._lock = threading.Lock()
         self._players: dict[str, Player] = {}
         self._counter = 0
@@ -228,59 +240,57 @@ class LobbyState:
             if not locked:
                 self._away.clear()
 
-    def _rejoin_locked(self, name: str, previous_id: str | None) -> Player | None:
-        player = self._away.get(previous_id or "")
-        if player is None or (name and name != player.name):
-            player = next((p for p in self._away.values() if name and p.name == name), None)
+    def _rejoin_locked(self, name: str) -> Player:
+        key = name_key(name)
+        player = next((p for p in self._away.values() if name_key(p.name) == key), None)
         if player is None:
-            return None
+            raise JoinRejected("game_in_progress", name)
         del self._away[player.id]
         player.input_state = {"direction": "none", "buttons": {"a": False, "b": False}}
         player.last_ping_at = time.time()
         # Puede volver por otra red: el retardo se mide de nuevo.
         player.rtt = None
         self._rtt_samples.pop(player.id, None)
-        self._players[player.id] = player
-        self._recalculate_capitan_locked()
         return player
 
-    def add_player(self, name: str = "", previous_id: str | None = None) -> Player | None:
-        """Retorna None si la lista está cerrada y no es un jugador que vuelve."""
-        with self._lock:
-            if self._roster_locked:
-                player = self._rejoin_locked((name or "").strip()[:16], previous_id)
-                listener = self._event_listener
-            else:
-                player = None
+    def _resolve_name_locked(self, name: str, known: bool) -> str:
+        """El nombre con el que entra, o JoinRejected si no puede."""
+        name = clean_name(name)
+        registered = self.registry.find(name) if name else None
+        if known:
+            if registered is None:
+                raise JoinRejected("unknown_player", name)
+            if any(name_key(p.name) == name_key(registered) for p in self._players.values()):
+                raise JoinRejected("already_connected", registered)
+            return registered
+        if registered is not None:
+            raise JoinRejected("name_taken", registered)
         if self._roster_locked:
-            if player is not None and listener is not None:
-                try:
-                    listener("join", player)
-                except Exception:
-                    pass
-            return player
+            raise JoinRejected("game_in_progress", name)
+        return name or self.registry.suggest_name()
 
+    def add_player(self, name: str = "", known: bool = False) -> Player:
+        """Entra un jugador nuevo o uno conocido (known). Lanza JoinRejected si no puede."""
         with self._lock:
-            self._counter += 1
-            n = self._counter
-            clean_name = (name or "").strip()[:16] or f"Jugador {n}"
-            now = time.time()
-            player = Player(
-                id=f"p{n}",
-                number=n,
-                name=clean_name,
-                color=PLAYER_COLORS[(n - 1) % len(PLAYER_COLORS)],
-                shape=PLAYER_SHAPES[(n - 1) % len(PLAYER_SHAPES)],
-                connected_at=now,
-                last_ping_at=now,
-                is_capitan=False,
-                last_input_at=now,
-                input_state={
-                    "direction": "none",
-                    "buttons": {"a": False, "b": False},
-                },
-            )
+            name = self._resolve_name_locked(name, known)
+            if self._roster_locked:
+                player = self._rejoin_locked(name)
+            else:
+                self._counter += 1
+                n = self._counter
+                now = time.time()
+                player = Player(
+                    id=f"p{n}",
+                    number=n,
+                    name=name,
+                    color=PLAYER_COLORS[(n - 1) % len(PLAYER_COLORS)],
+                    shape=PLAYER_SHAPES[(n - 1) % len(PLAYER_SHAPES)],
+                    connected_at=now,
+                    last_ping_at=now,
+                    last_input_at=now,
+                )
             self._players[player.id] = player
+            self.registry.remember(player.name)
             self._recalculate_capitan_locked()
             listener = self._event_listener
 
@@ -290,6 +300,15 @@ class LobbyState:
             except Exception:
                 pass
         return player
+
+    def known_players(self) -> list[dict]:
+        """Jugadores guardados, del más reciente al más antiguo, y si están conectados."""
+        with self._lock:
+            connected = {name_key(p.name) for p in self._players.values()}
+            return [
+                {"name": name, "connected": name_key(name) in connected}
+                for name in self.registry.names()
+            ]
 
     def remove_player(self, player_id: str) -> None:
         removed: Player | None = None

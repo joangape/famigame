@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+from pathlib import Path
 import re
 import socket
 import sys
@@ -17,6 +18,7 @@ from src.network import (
     describe_network,
     can_manage_network,
 )
+from src.player_registry import PlayerRegistry, default_players_file
 from src.server import get_local_ip, start_background_server
 from src.state import LobbyState, Player
 
@@ -86,6 +88,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Do not touch the WiFi (by default the famigame_wifi hotspot is created if there is no network)",
     )
+    parser.add_argument(
+        "--players-file",
+        type=Path,
+        default=default_players_file(),
+        help="File where known players are remembered (default: %(default)s)",
+    )
     args = parser.parse_args(argv)
     if args.fhd:
         args.resolution = "1920x1080"
@@ -100,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {err}", file=sys.stderr)
         return 2
 
-    state = LobbyState()
+    state = LobbyState(PlayerRegistry(args.players_file))
 
     actual_port = args.port
     try:

@@ -1,6 +1,9 @@
 (() => {
   const STORAGE_KEY = "famigame_nickname";
-  const PLAYER_ID_KEY = "famigame_player_id";
+  const NEW_PLAYER = "new"; // valor de «Soy nuevo…» en el desplegable
+  const KNOWN_PREFIX = "known:"; // y el de cada jugador conocido, seguido del nombre
+  const RECONNECT_MS = 2000;
+  const JOIN_TIMEOUT_MS = 6000;
 
   // Navigation screens
   const connectScreen = document.getElementById("connect-screen");
@@ -9,6 +12,9 @@
 
   // Connect Screen Elements
   const nameInput = document.getElementById("player-name");
+  const knownPlayerGroup = document.getElementById("known-player-group");
+  const knownPlayerSelect = document.getElementById("known-player");
+  const newPlayerGroup = document.getElementById("new-player-group");
   const connectBtn = document.getElementById("connect-btn");
   const statusMsg = document.getElementById("status-msg");
 
@@ -43,7 +49,13 @@
 
   // WebSocket and Session State
   let socket = null;
-  let intentionalClose = false;
+  let hasJoined = false;
+  let pendingJoin = null; // entrada pedida, a la espera de conexión o de respuesta
+  let joinTimer = null;
+  let reconnectTimer = null;
+  let suggestedName = "";
+  let shownPlayers = "";
+  let playerChoiceTouched = false;
   let toastTimer = null;
 
   // Controller Input State
@@ -52,15 +64,14 @@
   let dpadTouchId = null;
   const buttonTouches = new Map(); // touchId -> "a" | "b"
 
-  // Pre-populate nickname
+  // Último nombre con el que se jugó en este móvil
+  let lastName = "";
   try {
-    const savedName = localStorage.getItem(STORAGE_KEY);
-    if (savedName) {
-      nameInput.value = savedName;
-    }
+    lastName = localStorage.getItem(STORAGE_KEY) || "";
   } catch (_) {
     // Ignore storage restrictions
   }
+  nameInput.value = lastName;
 
   // A y B: dos pulsos cortos (vibra, pausa, vibra). Por debajo de unos 30 ms
   // muchos móviles Android apenas mueven el motor y no se nota.
@@ -169,8 +180,7 @@
     if (controllerScreen) setElementVisible(controllerScreen, false);
     if (connectedScreen) setElementVisible(connectedScreen, false);
     setElementVisible(connectScreen, true, "block");
-    connectBtn.disabled = false;
-    connectBtn.textContent = "¡CONECTARME!";
+    setConnecting(false);
     resetInputState();
     setElementVisible(ctrlCapitanBadge, false);
     setElementVisible(ctrlPauseBtn, false);
@@ -532,16 +542,118 @@
   // Connection and Session Management
   // =========================================================================
 
+  function setConnecting(connecting) {
+    connectBtn.disabled = connecting;
+    connectBtn.textContent = connecting ? "CONECTANDO..." : "¡CONECTARME!";
+  }
+
+  function updateNewPlayerField() {
+    newPlayerGroup.hidden = !knownPlayerGroup.hidden && knownPlayerSelect.value !== NEW_PLAYER;
+  }
+
+  function addPlayerOption(value, text, disabled = false) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    option.disabled = disabled;
+    knownPlayerSelect.append(option);
+  }
+
+  function renderKnownPlayers(players, suggestion) {
+    suggestedName = suggestion;
+    nameInput.placeholder = suggestion;
+
+    // Rehacer la lista cierra el desplegable: solo si ha cambiado algo.
+    const received = JSON.stringify(players);
+    if (received === shownPlayers) return;
+    shownPlayers = received;
+
+    const previousChoice = knownPlayerSelect.value || NEW_PLAYER;
+    knownPlayerSelect.replaceChildren();
+    addPlayerOption("", "Elige tu nombre…", true);
+    players.forEach(({ name, connected }) => {
+      addPlayerOption(KNOWN_PREFIX + name, connected ? `${name} (conectado)` : name, connected);
+    });
+    addPlayerOption(NEW_PLAYER, "Soy nuevo…");
+
+    const isKnown = (name) => players.some((player) => player.name === name);
+    if (playerChoiceTouched) {
+      knownPlayerSelect.value = previousChoice;
+    } else if (lastName) {
+      knownPlayerSelect.value = isKnown(lastName) ? KNOWN_PREFIX + lastName : NEW_PLAYER;
+    } else {
+      knownPlayerSelect.value = "";
+    }
+    if (knownPlayerSelect.selectedIndex < 0) knownPlayerSelect.value = "";
+    // El último nombre solo aparece escrito si la tele no lo conoce.
+    if (!playerChoiceTouched) nameInput.value = isKnown(lastName) ? "" : lastName;
+
+    knownPlayerGroup.hidden = players.length === 0;
+    updateNewPlayerField();
+  }
+
+  function chosenPlayer() {
+    if (!knownPlayerGroup.hidden) {
+      const choice = knownPlayerSelect.value;
+      if (!choice) return null;
+      if (choice !== NEW_PLAYER) return { name: choice.slice(KNOWN_PREFIX.length), known: true };
+    }
+    const typed = nameInput.value.trim();
+    return { name: typed || suggestedName, known: false, isSuggestion: !typed };
+  }
+
+  // Que una lista recién llegada no esconda el campo a quien ya lo está usando.
+  function keepAsNewPlayer() {
+    playerChoiceTouched = true;
+    knownPlayerSelect.value = NEW_PLAYER;
+  }
+
+  // Tras bloquear el móvil la conexión puede parecer abierta y estar muerta.
+  function abandonJoin() {
+    if (!pendingJoin) return;
+    pendingJoin = null;
+    const deadSocket = socket;
+    socket = null;
+    if (deadSocket) deadSocket.close();
+    showConnectScreen("La tele no responde. Inténtalo de nuevo.", true);
+    openSocket();
+  }
+
+  function sendJoin() {
+    sendWs({ type: "join", name: pendingJoin.name, known: pendingJoin.known });
+  }
+
   function connectToGame() {
+    if (hasJoined || pendingJoin) return;
+    const choice = chosenPlayer();
+    if (!choice) {
+      showStatus("Elige tu nombre en la lista, o «Soy nuevo…».", true);
+      return;
+    }
+    if (!choice.known) keepAsNewPlayer();
+    pendingJoin = choice;
+    clearTimeout(joinTimer);
+    joinTimer = setTimeout(abandonJoin, JOIN_TIMEOUT_MS);
+    setConnecting(true);
+    showStatus("Conectando con la tele...", false);
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      sendJoin();
+    } else {
+      openSocket();
+    }
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(openSocket, RECONNECT_MS);
+  }
+
+  // La conexión se abre con la página: antes de entrar sirve para ver la lista de jugadores.
+  function openSocket() {
+    clearTimeout(reconnectTimer);
     if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
       return;
     }
-
-    const name = nameInput.value.trim().slice(0, 16);
-    intentionalClose = false;
-    connectBtn.disabled = true;
-    connectBtn.textContent = "CONECTANDO...";
-    showStatus("Conectando con la tele...", false);
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${protocol}//${location.host}/ws`;
@@ -549,22 +661,20 @@
     try {
       socket = new WebSocket(wsUrl);
     } catch (_) {
+      pendingJoin = null;
       showConnectScreen("No se pudo abrir la conexión. Inténtalo de nuevo.", true);
       return;
     }
 
+    const ownSocket = socket;
     socket.addEventListener("open", () => {
-      try {
-        localStorage.setItem(STORAGE_KEY, name);
-      } catch (_) {}
-      let previousId = null;
-      try {
-        previousId = localStorage.getItem(PLAYER_ID_KEY);
-      } catch (_) {}
-      socket.send(JSON.stringify({ type: "join", name, previous_id: previousId }));
+      if (socket !== ownSocket) return;
+      sendWs({ type: "watch_players" });
+      if (pendingJoin) sendJoin();
     });
 
     socket.addEventListener("message", (event) => {
+      if (socket !== ownSocket) return;
       let data;
       try {
         data = JSON.parse(event.data);
@@ -573,16 +683,26 @@
       }
 
       if (data.type === "joined" && data.player) {
+        hasJoined = true;
+        pendingJoin = null;
         showStatus("");
+        lastName = data.player.name;
         try {
-          localStorage.setItem(PLAYER_ID_KEY, data.player.id);
+          localStorage.setItem(STORAGE_KEY, lastName);
         } catch (_) {}
         renderPlayerJoined(data.player);
       } else if (data.type === "join_rejected") {
-        const rejected = socket;
-        socket = null;
-        showConnectScreen(data.message, true);
-        rejected.close();
+        const takenSuggestion = data.reason === "name_taken" && pendingJoin && pendingJoin.isSuggestion;
+        pendingJoin = null;
+        setConnecting(false);
+        showStatus(
+          takenSuggestion
+            ? `Otra persona acaba de coger ese nombre. Pulsa otra vez para ser «${suggestedName}».`
+            : data.message,
+          true
+        );
+      } else if (data.type === "known_players") {
+        if (!hasJoined) renderKnownPlayers(data.players, data.suggested_name);
       } else if (data.type === "pause_state") {
         const messages = {
           paused: "⏸ Juego en pausa",
@@ -629,21 +749,42 @@
       }
     });
 
-    const ownSocket = socket;
+    // Un fallo de conexión también termina en "close".
     socket.addEventListener("close", () => {
       if (socket !== ownSocket) return;
       socket = null;
-      if (intentionalClose) {
-        showConnectScreen("Has salido de la partida. ¡Puedes cambiar tu apodo!", false);
-      } else {
-        showConnectScreen("Se desconectó de la tele. ¡Toca para volver a entrar!", true);
+      if (hasJoined) {
+        returnToConnectScreen("Se desconectó de la tele. ¡Toca para volver a entrar!", true);
+      } else if (pendingJoin) {
+        pendingJoin = null;
+        showConnectScreen("No pudimos conectar con la tele. ¿Sigue encendida la partida?", true);
       }
-    });
-
-    socket.addEventListener("error", () => {
-      showConnectScreen("No pudimos conectar con la tele. ¿Sigue encendida la partida?", true);
+      scheduleReconnect();
     });
   }
+
+  // Tras haber jugado se vuelve a ofrecer el propio nombre.
+  function returnToConnectScreen(notice, isError) {
+    hasJoined = false;
+    pendingJoin = null;
+    playerChoiceTouched = false;
+    shownPlayers = "";
+    showConnectScreen(notice, isError);
+  }
+
+  knownPlayerSelect.addEventListener("change", () => {
+    playerChoiceTouched = true;
+    showStatus("");
+    updateNewPlayerField();
+    if (knownPlayerSelect.value === NEW_PLAYER) nameInput.focus();
+  });
+
+  nameInput.addEventListener("input", keepAsNewPlayer);
+
+  // Al volver a la página tras bloquear el móvil, no esperar al temporizador.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !hasJoined) openSocket();
+  });
 
   connectBtn.addEventListener("click", connectToGame);
 
@@ -681,12 +822,11 @@
   if (pingBtn) pingBtn.addEventListener("click", triggerPing);
 
   function handleDisconnect() {
-    intentionalClose = true;
-    if (socket) {
-      socket.close();
-      socket = null;
-    }
-    showConnectScreen("¡Cambia tu apodo y vuelve cuando quieras!", false);
+    const ownSocket = socket;
+    socket = null;
+    if (ownSocket) ownSocket.close();
+    returnToConnectScreen("¡Vuelve cuando quieras!", false);
+    openSocket();
   }
 
   if (ctrlDisconnectBtn) ctrlDisconnectBtn.addEventListener("click", handleDisconnect);
@@ -700,4 +840,6 @@
       document.documentElement.classList.add("has-controller-active");
     });
   }
+
+  openSocket();
 })();
