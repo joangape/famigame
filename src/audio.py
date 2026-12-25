@@ -231,6 +231,34 @@ def _synth_win(sample_rate: int = DEFAULT_SAMPLE_RATE) -> list[float]:
     return samples
 
 
+# Sintonía de arranque: una nota por letra del logo y un acorde final. La
+# animación (src/boot_intro.py) usa estos tiempos para ir a la vez.
+BOOT_NOTES = (261.63, 329.63, 392.00, 523.25, 392.00, 523.25, 659.25, 783.99)
+BOOT_NOTE_STEP = 0.13
+BOOT_CHORD_AT = 1.12
+
+
+def _synth_boot(sample_rate: int = DEFAULT_SAMPLE_RATE) -> list[float]:
+    """Sintonía de encendido (arpegio en Do y acorde que se apaga, ~2,5 s)."""
+    chord_dur = 1.4
+    samples = [0.0] * int(sample_rate * (BOOT_CHORD_AT + chord_dur))
+
+    def add(freq: float, start: float, duration: float, volume: float) -> None:
+        first = int(sample_rate * start)
+        count = int(sample_rate * duration)
+        attack = max(1, int(sample_rate * 0.008))
+        omega = 2.0 * math.pi * freq / sample_rate
+        for i in range(count):
+            env = min(1.0, i / attack) * (1.0 - i / count) ** 2
+            samples[first + i] += volume * env * math.sin(omega * i)
+
+    for i, freq in enumerate(BOOT_NOTES):
+        add(freq, i * BOOT_NOTE_STEP, 0.2, 14000.0)
+    for freq in (130.81, 523.25, 659.25, 1046.50):
+        add(freq, BOOT_CHORD_AT, chord_dur, 7500.0)
+    return samples
+
+
 def _synth_jump(sample_rate: int = DEFAULT_SAMPLE_RATE) -> list[float]:
     """Salto elástico / boing para minijuegos como Treadmill Dash (~140 ms)."""
     duration = 0.14
@@ -342,6 +370,7 @@ DEFAULT_SYNTH_GENERATORS: dict[str, Callable[[int], list[float]]] = {
     "score": _synth_score,
     "coin": _synth_score,
     "win": _synth_win,
+    "boot": _synth_boot,
     "podium": _synth_win,
     "jump": _synth_jump,
     "shoot": _synth_shoot,

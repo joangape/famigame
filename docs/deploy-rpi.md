@@ -48,7 +48,7 @@ bootfs/famigame.tar.gz ─────────────────►   
 |---|---|---|
 | `user-data` | `deploy/rpi/user-data` | Usuario, SSH, ficheros del sistema, servicios y orden de instalar. `__SSH_KEYS__` se sustituye por las claves públicas. |
 | `network-config` | `deploy/rpi/network-config` | Red del primer arranque: cable (DHCP) y, opcional, WiFi. |
-| `famigame.tar.gz` | generado | `main.py`, `requirements.txt` y `src/`. |
+| `famigame.tar.gz` | generado | `main.py`, `requirements.txt`, `src/` y `deploy/rpi/quiet-boot.sh`. |
 
 Contenido de `user-data` (ver el fichero para el detalle):
 
@@ -71,7 +71,8 @@ Qué hace `famigame-install`: espera hasta 5 min a tener DNS (si no hay, sale co
 mensaje «sin Internet»), muestra la IP, hace `apt-get install python3-venv dnsmasq-base libgbm1
 libegl1 libgles2 libgl1-mesa-dri`, descomprime el código en `/home/famigame/famigame`, crea el
 `venv`, instala `requirements.txt` con `PIP_CONFIG_FILE=/dev/null` y `--only-binary=:all:` (solo
-ruedas de PyPI, sin compilar), habilita `famigame.service`, desactiva `getty@tty1` y reinicia.
+ruedas de PyPI, sin compilar), habilita `famigame.service`, desactiva `getty@tty1`, activa el
+arranque silencioso (§13) y reinicia.
 Copia su registro a `bootfs/famigame-install.log`, legible desde otro equipo.
 
 ## 3. Preparar la tarjeta [probado]
@@ -94,7 +95,8 @@ de fábrica (todo comentado). El script no debe depender de ello.
    también lo que aún no tiene commit):
 
    ```bash
-   tar -czf /run/media/$USER/bootfs/famigame.tar.gz --exclude=__pycache__ main.py requirements.txt src
+   tar -czf /run/media/$USER/bootfs/famigame.tar.gz --exclude=__pycache__ \
+     main.py requirements.txt src deploy/rpi/quiet-boot.sh
    ```
 4. **`user-data`**: copiar `deploy/rpi/user-data` sustituyendo `__SSH_KEYS__` por una línea
    `      - <tipo> <clave>` (6 espacios) por cada clave pública de `~/.ssh/*.pub` (sin comentario).
@@ -273,7 +275,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/    # 200
 ## 9. Actualizar el código con la Pi instalada [probado]
 
 ```bash
-tar -cz --exclude=__pycache__ main.py requirements.txt src |
+tar -cz --exclude=__pycache__ main.py requirements.txt src deploy/rpi/quiet-boot.sh |
   ssh famigame@<ip> 'tar -xz -C famigame && sudo systemctl restart famigame'
 ```
 
@@ -315,3 +317,24 @@ porque dos procesos no pueden usar a la vez la pantalla ni el sonido.
 - Opción de actualizar el código en una Pi ya instalada (§9) y de localizarla en la red (§6).
 - Datos aprendidos que no hay que olvidar: país `ES`, librerías de vídeo, `SDL_RENDER_DRIVER=opengles2`,
   `/etc/asound.conf` y reintento de la instalación en cada arranque.
+
+## 13. Arranque silencioso [probado]
+
+`deploy/rpi/quiet-boot.sh` deja la pantalla en negro hasta la animación del juego. En una tarjeta
+nueva lo ejecuta la instalación. En una Pi ya instalada, después de actualizar el código (§9):
+
+```bash
+ssh famigame@<ip> 'sudo bash famigame/deploy/rpi/quiet-boot.sh && sudo reboot'
+ssh famigame@<ip> 'sudo bash famigame/deploy/rpi/quiet-boot.sh --undo && sudo reboot'   # deshacer
+```
+
+- **`cmdline.txt`**: pasa la consola de `tty1` a `tty3` y añade `quiet loglevel=3 logo.nologo
+  vt.global_cursor_default=0 systemd.show_status=false`.
+- **`config.txt`**: añade `disable_splash=1` (sin la pantalla arcoíris).
+- **Diagnóstico**: los mensajes siguen en `journalctl -b` y en la consola 3 (`Ctrl+Alt+F3`).
+- **Si la Pi no arranca**: en otro equipo, copiar en `bootfs` `cmdline.txt.famigame-orig` sobre
+  `cmdline.txt` y `config.txt.famigame-orig` sobre `config.txt`.
+- `--undo` recupera los ficheros tal como estaban al activarlo: se pierden los cambios posteriores.
+
+Medido el 2026-12-25 desde que arranca el kernel: el servicio se lanza a los ~52 s y el juego abre
+el sonido, justo antes de la animación, a los ~63 s. Ese es el tiempo aproximado en negro.

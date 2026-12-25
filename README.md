@@ -125,6 +125,7 @@ Para dejarlo instalado y arrancando solo en una Raspberry Pi, consulta [docs/dep
 | `--resolution <WIDTHxHEIGHT>` | Resolución de renderizado (p.ej. `1280x720`, `1920x1080`). Por defecto `1280x720`. |
 | `--fhd` | Atajo rápido para resolución Full HD `1920x1080`. |
 | `--fullscreen` | Inicia la ventana en modo pantalla completa (KMS/DRM o X11). |
+| `--intro` / `--no-intro` | Muestra u omite la animación de arranque. Por defecto, solo en pantalla completa. Se salta con cualquier botón o tecla. |
 | `--port <PORT>` | Puerto HTTP/WebSocket (por defecto `8080`). |
 | `--host <HOST>` | Dirección de enlace de red (por defecto `0.0.0.0`). |
 | `--no-wifi-setup` | No toca la WiFi al arrancar (ver «Jugar sin una red WiFi»). |

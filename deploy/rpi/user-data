@@ -116,6 +116,8 @@ write_files:
       systemctl daemon-reload
       systemctl enable famigame.service
       systemctl disable getty@tty1.service
+      # Al final: hasta aquí conviene ver los mensajes en pantalla.
+      bash "$APP/deploy/rpi/quiet-boot.sh" || echo "== AVISO: el arranque no será silencioso."
       touch /var/lib/famigame-installed
       echo "== Instalación completada: $(date). Reiniciando."
       systemctl --no-block reboot

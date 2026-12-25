@@ -11,6 +11,7 @@ import time
 import pygame
 
 from src.audio import get_sound_engine
+from src.boot_intro import BootIntro
 from src.host_ui import HostScreenManager, LobbyRenderer
 from src.network import (
     HOTSPOT_IP,
@@ -101,7 +102,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=default_players_file(),
         help="File where known players are remembered (default: %(default)s)",
     )
+    parser.add_argument(
+        "--intro",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Play the boot animation before the lobby (default: only in fullscreen)",
+    )
     args = parser.parse_args(argv)
+    if args.intro is None:
+        args.intro = args.fullscreen
     if args.fhd:
         args.resolution = "1920x1080"
     return args
@@ -158,6 +167,11 @@ def main(argv: list[str] | None = None) -> int:
 
     state.set_event_listener(_on_player_event)
 
+    intro = BootIntro((res_w, res_h), sound_engine) if args.intro else None
+
+    def _intro_running() -> bool:
+        return intro is not None and not intro.finished
+
     network_setup = None
     if not args.no_wifi_setup and can_manage_network():
 
@@ -178,6 +192,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"🎮 [GAMEPAD] {player.name} ({player.id}) | button {button.upper() if button else '?'} -> {action}", flush=True)
             else:
                 print(f"🎮 [GAMEPAD] {player.name} ({player.id}) | {action} (dir={direction}, btn={button})", flush=True)
+        if _intro_running():
+            if action == "press":
+                intro.skip()
+            return
         manager.handle_input(player, action, direction, button)
 
     state.set_input_listener(_on_input)
@@ -226,6 +244,8 @@ def main(argv: list[str] | None = None) -> int:
                     running = False
                 elif event.key in (pygame.K_f, pygame.K_F11):
                     pygame.display.toggle_fullscreen()
+                elif _intro_running():
+                    intro.skip()
                 elif event.key == pygame.K_p:
                     manager.toggle_pause()
                 elif event.key == pygame.K_UP:
@@ -245,7 +265,10 @@ def main(argv: list[str] | None = None) -> int:
                     manager.handle_input(_get_active_capitan(), "direction_change", direction="none")
 
         manager.update(now)
-        manager.render(screen, state.snapshot(), now)
+        if _intro_running():
+            intro.render(screen)
+        else:
+            manager.render(screen, state.snapshot(), now)
         pygame.display.flip()
         clock.tick(60)
 
