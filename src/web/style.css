@@ -514,6 +514,83 @@ body.has-controller-active .app-shell,
   align-items: center;
   gap: 8px;
   min-width: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ctrl-edit-icon {
+  font-size: 0.7rem;
+}
+
+/* Gestión de jugadores: tapa el mando y se desplaza por su cuenta. */
+.players-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  background: var(--bg-cream);
+}
+
+.players-panel-content {
+  width: 100%;
+  max-width: 440px;
+  margin-inline: auto;
+  padding: max(16px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.players-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.players-panel .btn-pill {
+  width: auto;
+  flex-shrink: 0;
+  padding: 10px 16px;
+  font-size: 0.95rem;
+}
+
+.players-panel .is-confirming {
+  background: var(--coral);
+  color: #FFFFFF;
+}
+
+.saved-players-list {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.saved-player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface);
+  border: var(--border-med);
+  border-radius: var(--radius-md);
+  padding: 8px 10px 10px 14px;
+  font-weight: 800;
+}
+
+.saved-player-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ctrl-mini-avatar {

@@ -113,6 +113,25 @@ class PlayerRegistry:
             players.insert(0, {"name": name} if index is None else players.pop(index))
             self._dirty = True
 
+    def rename(self, name: str, new_name: str) -> None:
+        """Conserva la posición y el resto de sus datos. No escribe en disco."""
+        key = name_key(name)
+        with self._lock:
+            for record in self._data["players"]:
+                if name_key(record["name"]) == key and record["name"] != new_name:
+                    record["name"] = new_name
+                    self._dirty = True
+
+    def forget(self, name: str) -> None:
+        """No escribe en disco."""
+        key = name_key(name)
+        with self._lock:
+            players = self._data["players"]
+            kept = [record for record in players if name_key(record["name"]) != key]
+            if len(kept) != len(players):
+                self._data["players"] = kept
+                self._dirty = True
+
     def save(self) -> bool:
         """Escritura atómica: un corte de corriente deja el fichero viejo o el nuevo."""
         with self._save_lock:

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#FFF8E7">
   <title>FAMIGAME — Mando Móvil</title>
-  <link rel="stylesheet" href="/style.css?v=6">
+  <link rel="stylesheet" href="/style.css?v=7">
 </head>
 <body>
   <main class="app-shell">
@@ -71,13 +71,16 @@
 
       <!-- Top Bar / Utilities -->
       <header class="controller-topbar">
-        <div class="player-pill">
-          <div id="ctrl-avatar" class="ctrl-mini-avatar" aria-hidden="true"></div>
-          <div class="ctrl-player-info">
-            <span id="ctrl-badge" class="ctrl-badge">JUGADOR #1</span>
+        <button id="ctrl-players-btn" class="player-pill" type="button" aria-label="Cambiar mi nombre y gestionar jugadores">
+          <span id="ctrl-avatar" class="ctrl-mini-avatar" aria-hidden="true"></span>
+          <span class="ctrl-player-info">
+            <span class="ctrl-badge-row">
+              <span id="ctrl-badge" class="ctrl-badge">JUGADOR #1</span>
+              <span class="ctrl-edit-icon" aria-hidden="true">✏️</span>
+            </span>
             <span id="ctrl-name" class="ctrl-name">Jugador 1</span>
-          </div>
-        </div>
+          </span>
+        </button>
 
         <div class="ctrl-actions">
           <button id="ctrl-ping-btn" class="retro-btn btn-pill btn-sunny" type="button" aria-label="Saludar en la tele">
@@ -128,6 +131,30 @@
       </div>
     </section>
 
+    <!-- Gestión de jugadores, sobre el mando -->
+    <section id="players-panel" class="players-panel" role="dialog" aria-modal="true" aria-labelledby="players-title" hidden>
+      <div class="players-panel-content">
+        <div class="players-panel-header">
+          <h2 id="players-title" class="card-title">Jugadores</h2>
+          <button id="players-close-btn" class="retro-btn btn-pill btn-secondary" type="button" aria-label="Volver al mando">✕</button>
+        </div>
+
+        <div id="players-status" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+        <div class="field-group">
+          <label for="rename-input" class="field-label">Tu nombre</label>
+          <input id="rename-input" class="retro-input" type="text" maxlength="16" autocomplete="off" enterkeyhint="done">
+        </div>
+        <button id="rename-btn" class="retro-btn btn-mint" type="button">CAMBIAR NOMBRE</button>
+        <button id="delete-self-btn" class="retro-btn btn-secondary" type="button">Borrarme y salir</button>
+
+        <div id="saved-players" class="field-group" hidden>
+          <span class="field-label">Otros jugadores guardados</span>
+          <ul id="saved-players-list" class="saved-players-list"></ul>
+        </div>
+      </div>
+    </section>
+
     <!-- View 3 (Fallback/Optional): Connected Card Screen -->
     <section id="connected-screen" class="screen" aria-labelledby="player-name-display" hidden>
       <div id="player-card" class="retro-card player-card">
@@ -155,6 +182,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

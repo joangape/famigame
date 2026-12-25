@@ -267,8 +267,8 @@ async def test_static_assets_serving_and_gamepad_dom():
         assert 'id="ctrl-pause-btn"' in html
         assert 'id="ctrl-role-fullscreen-btn"' in html
         assert 'id="ctrl-role-text"' in html
-        assert 'href="/style.css?v=6"' in html
-        assert 'src="/app.js?v=8"' in html
+        assert 'href="/style.css?v=7"' in html
+        assert 'src="/app.js?v=9"' in html
         assert "⛶" in html
         assert 'id="ctrl-ping-btn"' in html
         assert 'id="ctrl-disconnect-btn"' in html

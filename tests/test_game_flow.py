@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from src.audio import SoundEngine
 from src.screen_manager import HostScreenManager, ScreenState
 from src.server import create_app
-from src.state import JoinRejected, LobbyState
+from src.state import Rejected, LobbyState
 
 
 @pytest.fixture
@@ -60,7 +60,7 @@ def test_captain_chooses_game(table):
 def test_roster_is_locked_until_back_to_lobby(table):
     manager, state, capitan, other = table
     _to_select(manager, state, capitan)
-    with pytest.raises(JoinRejected):
+    with pytest.raises(Rejected):
         state.add_player("Intruso")
 
     state.remove_player(other.id)

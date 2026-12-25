@@ -11,7 +11,7 @@ import main
 from src import player_registry
 from src.player_registry import PlayerRegistry, clean_name, name_key
 from src.server import create_app
-from src.state import JoinRejected, LobbyState
+from src.state import Rejected, LobbyState
 
 
 def _saved(path: Path) -> list[str]:
@@ -149,7 +149,7 @@ def test_default_file_is_outside_the_code(monkeypatch):
 
 
 def _reason(state, name, known=False) -> str:
-    with pytest.raises(JoinRejected) as info:
+    with pytest.raises(Rejected) as info:
         state.add_player(name, known=known)
     return info.value.reason
 
@@ -265,3 +265,137 @@ def test_names_with_braces_do_not_break_the_rejection():
     from src.server import JOIN_REJECTED_MESSAGES
 
     assert "{x}" in JOIN_REJECTED_MESSAGES["name_taken"].format(name="{x}")
+
+
+# --- Renombrar y borrar (TASK-036) -----------------------------------------
+
+
+def _why(action, *args) -> str:
+    with pytest.raises(Rejected) as info:
+        action(*args)
+    return info.value.reason
+
+
+def test_rename_and_forget_persist_and_keep_other_data(tmp_path):
+    path = tmp_path / "players.json"
+    path.write_text('{"players": [{"name": "Ana", "wins": 3}, {"name": "Leo"}, {"name": "Mia"}]}')
+    registry = PlayerRegistry(path)
+    registry.rename("ana", "Anita")
+    registry.forget("LEO")
+    registry.forget("Nadie")
+    assert registry.save()
+    assert json.loads(path.read_text())["players"] == [{"name": "Anita", "wins": 3}, {"name": "Mia"}]
+
+
+def test_player_renames_itself_to_a_free_name():
+    state = LobbyState()
+    away = state.add_player("Luis")
+    state.remove_player(away.id)
+    ana, leo = state.add_player("Ana"), state.add_player("Leo")
+
+    assert _why(state.rename_player, ana.id, "LEO") == "name_taken"
+    assert _why(state.rename_player, ana.id, "luis") == "name_taken"
+    assert _why(state.rename_player, ana.id, "  ") == "empty_name"
+    assert _why(state.rename_player, "nadie", "Eva") == "unknown_player"
+    assert ana.name == "Ana"
+
+    state.rename_player(ana.id, " aná ")  # su propio nombre, corregido
+    assert ana.name == "aná"
+    state.rename_player(ana.id, "Eva")
+    assert state.registry.names() == ["Leo", "Eva", "Luis"]
+    assert state.add_player("Ana").name == "Ana"  # el anterior queda libre
+    assert leo.name == "Leo"
+
+
+def test_only_the_captain_deletes_others_and_never_connected_ones():
+    state = LobbyState()
+    away = state.add_player("Luis")
+    state.remove_player(away.id)
+    captain, other = state.add_player("Ana"), state.add_player("Leo")
+
+    assert _why(state.delete_known_player, other.id, "Luis") == "forbidden"
+    assert _why(state.delete_known_player, "nadie", "Luis") == "forbidden"
+    assert _why(state.delete_known_player, captain.id, "Leo") == "already_connected"
+    assert _why(state.delete_known_player, captain.id, "Ana") == "already_connected"
+    assert _why(state.delete_known_player, captain.id, "Eva") == "unknown_player"
+    assert state.delete_known_player(captain.id, "luis") == "Luis"
+    assert state.registry.names() == ["Leo", "Ana"]
+
+
+def test_delete_self_leaves_and_passes_the_captaincy():
+    state = LobbyState()
+    events = []
+    state.set_event_listener(lambda kind, player: events.append((kind, player.name)))
+    captain, other = state.add_player("Ana"), state.add_player("Leo")
+    assert state.delete_self(captain.id) == "Ana"
+    assert state.registry.names() == ["Leo"]
+    assert state.get_capitan_id() == other.id
+    assert events[-1] == ("leave", "Ana")
+    assert _why(state.delete_self, captain.id) == "unknown_player"
+
+
+def test_nothing_is_managed_during_a_game():
+    state = LobbyState()
+    away = state.add_player("Luis")
+    state.remove_player(away.id)
+    captain = state.add_player("Ana")
+    state.set_roster_locked(True)
+    assert _why(state.rename_player, captain.id, "Eva") == "game_in_progress"
+    assert _why(state.delete_known_player, captain.id, "Luis") == "game_in_progress"
+    assert _why(state.delete_self, captain.id) == "game_in_progress"
+    assert state.registry.names() == ["Ana", "Luis"]
+
+
+def test_every_manage_rejection_has_a_message():
+    from src.server import MANAGE_REJECTED_MESSAGES
+
+    assert set(MANAGE_REJECTED_MESSAGES) == {
+        "name_taken", "empty_name", "already_connected", "unknown_player", "game_in_progress", "forbidden",
+    }
+
+
+@pytest.mark.asyncio
+async def test_websocket_rename_and_delete(tmp_path):
+    path = tmp_path / "players.json"
+    path.write_text('{"version": 1, "players": [{"name": "Luis"}]}')
+    state = LobbyState(PlayerRegistry(path))
+    async with TestClient(TestServer(create_app(state))) as client:
+        outsider = await client.ws_connect("/ws")
+        for request in ({"type": "delete_self"}, {"type": "delete_player", "name": "Luis"}, {"type": "rename", "name": "X"}):
+            await outsider.send_json(request)  # sin entrar no se puede nada
+        await outsider.send_json({"type": "watch_players"})
+        assert [p["name"] for p in (await _next(outsider, "known_players"))["players"]] == ["Luis"]
+
+        captain, other = await client.ws_connect("/ws"), await client.ws_connect("/ws")
+        for ws, name in ((captain, "Ana"), (other, "Leo")):
+            await ws.send_json({"type": "join", "name": name})
+            await _next(ws, "joined")
+
+        await other.send_json({"type": "delete_player", "name": "Luis"})
+        rejection = await _next(other, "manage_rejected")
+        assert rejection["reason"] == "forbidden" and rejection["message"]
+        await other.send_json({"type": "rename", "name": 7})
+        assert (await _next(other, "manage_rejected"))["reason"] == "empty_name"
+
+        await captain.send_json({"type": "watch_players"})
+        await _next(captain, "known_players")
+        await captain.send_json({"type": "delete_player", "name": "Luis"})
+        assert (await _next(captain, "player_deleted"))["name"] == "Luis"
+        assert [p["name"] for p in (await _next(captain, "known_players"))["players"]] == ["Leo", "Ana"]
+
+        await captain.send_json({"type": "rename", "name": "Eva"})
+        assert (await _next(captain, "renamed"))["player"]["name"] == "Eva"
+        while (await _next(other, "role_update"))["capitan_name"] != "Eva":
+            pass
+
+        # Quien se borra sale, y puede volver a entrar por la misma conexión.
+        await captain.send_json({"type": "delete_self"})
+        assert (await _next(captain, "self_deleted"))["name"] == "Eva"
+        while not (await _next(other, "role_update"))["is_capitan"]:
+            pass
+        assert [p.name for p in state.snapshot()] == ["Leo"]
+        await captain.send_json({"type": "join", "name": "Eva"})
+        assert (await _next(captain, "joined"))["player"]["name"] == "Eva"
+        for ws in (outsider, captain, other):
+            await ws.close()
+    assert PlayerRegistry(path).names() == ["Eva", "Leo"]

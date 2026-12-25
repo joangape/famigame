@@ -3,6 +3,7 @@
   const NEW_PLAYER = "new"; // valor de «Soy nuevo…» en el desplegable
   const KNOWN_PREFIX = "known:"; // y el de cada jugador conocido, seguido del nombre
   const RECONNECT_MS = 2000;
+  const CONFIRM_MS = 4000; // tiempo para confirmar un borrado con un segundo toque
   const JOIN_TIMEOUT_MS = 6000;
 
   // Navigation screens
@@ -32,6 +33,17 @@
   const ctrlToast = document.getElementById("ctrl-toast");
   const toGamepadBtn = document.getElementById("to-gamepad-btn");
 
+  // Gestión de jugadores
+  const ctrlPlayersBtn = document.getElementById("ctrl-players-btn");
+  const playersPanel = document.getElementById("players-panel");
+  const playersCloseBtn = document.getElementById("players-close-btn");
+  const playersStatus = document.getElementById("players-status");
+  const renameInput = document.getElementById("rename-input");
+  const renameBtn = document.getElementById("rename-btn");
+  const deleteSelfBtn = document.getElementById("delete-self-btn");
+  const savedPlayers = document.getElementById("saved-players");
+  const savedPlayersList = document.getElementById("saved-players-list");
+
   // Gamepad Elements
   const dpad = document.getElementById("dpad");
   const dpadButtons = Array.from(document.querySelectorAll(".dpad-btn"));
@@ -55,6 +67,7 @@
   let reconnectTimer = null;
   let suggestedName = "";
   let shownPlayers = "";
+  let isCapitan = false;
   let playerChoiceTouched = false;
   let toastTimer = null;
 
@@ -152,16 +165,17 @@
     }
   }
 
-  function showStatus(text, isError = false) {
-    if (!text) {
-      statusMsg.hidden = true;
-      statusMsg.textContent = "";
-      statusMsg.classList.remove("is-error");
-      return;
-    }
-    statusMsg.textContent = text;
-    statusMsg.classList.toggle("is-error", isError);
-    statusMsg.hidden = false;
+  function showStatus(text, isError = false, banner = statusMsg) {
+    banner.textContent = text;
+    banner.classList.toggle("is-error", Boolean(text) && isError);
+    banner.hidden = !text;
+  }
+
+  function rememberName(name) {
+    lastName = name;
+    try {
+      localStorage.setItem(STORAGE_KEY, name);
+    } catch (_) {}
   }
 
   function showToast(text, durationMs = 1200) {
@@ -263,6 +277,7 @@
     renderAvatar(shape, color);
 
     const isCap = Boolean(player.is_capitan);
+    setCapitan(isCap);
     setElementVisible(ctrlCapitanBadge, isCap);
     setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
     setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
@@ -397,7 +412,7 @@
   }
 
   window.addEventListener("touchmove", (e) => {
-    if (controllerScreen && !controllerScreen.hidden) {
+    if (controllerScreen && !controllerScreen.hidden && playersPanel.hidden) {
       e.preventDefault();
     }
     if (dpadTouchId === null) return;
@@ -512,7 +527,7 @@
 
   window.addEventListener("keydown", (e) => {
     if (document.activeElement === nameInput) return;
-    if (controllerScreen.hidden) return;
+    if (controllerScreen.hidden || !playersPanel.hidden) return;
 
     if (KEY_DIR_MAP[e.code]) {
       e.preventDefault();
@@ -529,7 +544,7 @@
 
   window.addEventListener("keyup", (e) => {
     if (document.activeElement === nameInput) return;
-    if (controllerScreen.hidden) return;
+    if (controllerScreen.hidden || !playersPanel.hidden) return;
 
     if (KEY_DIR_MAP[e.code] && currentDirection === KEY_DIR_MAP[e.code]) {
       setDpadDirection("none");
@@ -541,6 +556,101 @@
   // =========================================================================
   // Connection and Session Management
   // =========================================================================
+
+  // Borrar pide un segundo toque en el mismo botón.
+  let confirmingBtn = null;
+  let confirmTimer = null;
+
+  function cancelConfirm() {
+    clearTimeout(confirmTimer);
+    if (!confirmingBtn) return;
+    confirmingBtn.textContent = confirmingBtn.dataset.label;
+    confirmingBtn.classList.remove("is-confirming");
+    confirmingBtn = null;
+  }
+
+  function confirmTap(btn) {
+    const confirmed = btn === confirmingBtn;
+    cancelConfirm();
+    if (confirmed) return true;
+    confirmingBtn = btn;
+    btn.dataset.label = btn.textContent;
+    btn.textContent = "¿Seguro?";
+    btn.classList.add("is-confirming");
+    confirmTimer = setTimeout(cancelConfirm, CONFIRM_MS);
+    return false;
+  }
+
+  function setCapitan(value) {
+    isCapitan = value;
+    savedPlayers.hidden = !isCapitan || savedPlayersList.childElementCount === 0;
+  }
+
+  function renderSavedPlayers(players) {
+    const others = players.filter((player) => player.name !== lastName);
+    const received = JSON.stringify(others);
+    if (received === shownPlayers) return; // no perder una confirmación a medias
+    shownPlayers = received;
+    if (confirmingBtn !== deleteSelfBtn) cancelConfirm();
+    savedPlayersList.replaceChildren(
+      ...others.map(({ name, connected }) => {
+        const row = document.createElement("li");
+        row.className = "saved-player";
+        const label = document.createElement("span");
+        label.className = "saved-player-name";
+        label.textContent = connected ? `${name} (conectado)` : name;
+        row.append(label);
+        if (!connected) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "retro-btn btn-pill btn-secondary";
+          btn.textContent = "Borrar";
+          btn.setAttribute("aria-label", `Borrar a ${name}`);
+          btn.addEventListener("click", () => {
+            if (confirmTap(btn)) sendWs({ type: "delete_player", name });
+          });
+          row.append(btn);
+        }
+        return row;
+      })
+    );
+    setCapitan(isCapitan);
+  }
+
+  function openPlayersPanel() {
+    renameInput.value = lastName;
+    showStatus("", false, playersStatus);
+    playersPanel.hidden = false;
+    shownPlayers = ""; // hasta ahora era la lista de la pantalla de entrada
+    playersPanel.scrollTop = 0;
+    sendWs({ type: "watch_players" });
+  }
+
+  function closePlayersPanel() {
+    if (playersPanel.hidden) return;
+    cancelConfirm();
+    renameInput.blur();
+    playersPanel.hidden = true;
+    if (hasJoined) sendWs({ type: "unwatch_players" });
+  }
+
+  function requestRename() {
+    renameInput.blur();
+    sendWs({ type: "rename", name: renameInput.value });
+  }
+
+  ctrlPlayersBtn.addEventListener("click", openPlayersPanel);
+  playersCloseBtn.addEventListener("click", closePlayersPanel);
+  renameBtn.addEventListener("click", requestRename);
+  renameInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      requestRename();
+    }
+  });
+  deleteSelfBtn.addEventListener("click", () => {
+    if (confirmTap(deleteSelfBtn)) sendWs({ type: "delete_self" });
+  });
 
   function setConnecting(connecting) {
     connectBtn.disabled = connecting;
@@ -686,10 +796,7 @@
         hasJoined = true;
         pendingJoin = null;
         showStatus("");
-        lastName = data.player.name;
-        try {
-          localStorage.setItem(STORAGE_KEY, lastName);
-        } catch (_) {}
+        rememberName(data.player.name);
         renderPlayerJoined(data.player);
       } else if (data.type === "join_rejected") {
         const takenSuggestion = data.reason === "name_taken" && pendingJoin && pendingJoin.isSuggestion;
@@ -702,7 +809,22 @@
           true
         );
       } else if (data.type === "known_players") {
-        if (!hasJoined) renderKnownPlayers(data.players, data.suggested_name);
+        if (hasJoined) renderSavedPlayers(data.players);
+        else renderKnownPlayers(data.players, data.suggested_name);
+      } else if (data.type === "renamed") {
+        rememberName(data.player.name);
+        ctrlName.textContent = lastName;
+        if (playerNameDisplay) playerNameDisplay.textContent = lastName;
+        renameInput.value = lastName;
+        showStatus(`Ahora te llamas «${lastName}».`, false, playersStatus);
+      } else if (data.type === "player_deleted") {
+        showStatus(`«${data.name}» borrado.`, false, playersStatus);
+      } else if (data.type === "self_deleted") {
+        rememberName("");
+        returnToConnectScreen(`«${data.name}» ya no está guardado.`, false);
+        sendWs({ type: "watch_players" });
+      } else if (data.type === "manage_rejected") {
+        showStatus(data.message, true, playersStatus);
       } else if (data.type === "pause_state") {
         const messages = {
           paused: "⏸ Juego en pausa",
@@ -712,6 +834,7 @@
         showToast(messages[data.status] || "", 1200);
       } else if (data.type === "role_update") {
         const isCap = Boolean(data.is_capitan);
+        setCapitan(isCap);
         setElementVisible(ctrlCapitanBadge, isCap);
         setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
         setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
@@ -769,6 +892,7 @@
     pendingJoin = null;
     playerChoiceTouched = false;
     shownPlayers = "";
+    closePlayersPanel();
     showConnectScreen(notice, isError);
   }
 

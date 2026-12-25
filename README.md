@@ -346,5 +346,5 @@ Consulta [harness/README.md](harness/README.md) para más detalles.
 - **[TASK-033](harness/tasks/TASK-033-remember-players.md)**: Recordar jugadores en la Pi, con desplegable en el mando (DONE).
 - **[TASK-034](harness/tasks/TASK-034-minigame-volleyball.md)**: Minijuego Voleibol (TODO).
 - **[TASK-035](harness/tasks/TASK-035-minigame-build-house.md)**: Minijuego cooperativo Construir la casa (TODO).
-- **[TASK-036](harness/tasks/TASK-036-manage-players.md)**: Borrar y renombrar jugadores (TODO).
+- **[TASK-036](harness/tasks/TASK-036-manage-players.md)**: Borrar y renombrar jugadores (IN_PROGRESS, pendiente de probar con móviles reales).
 - **[TASK-037](harness/tasks/TASK-037-player-history.md)**: Histórico de jugadores y podio histórico (TODO).

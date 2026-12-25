@@ -63,8 +63,8 @@ class Player:
         }
 
 
-class JoinRejected(Exception):
-    """reason: name_taken, already_connected, unknown_player o game_in_progress."""
+class Rejected(Exception):
+    """Petición de un mando que no se admite; reason es legible por el cliente."""
 
     def __init__(self, reason: str, name: str) -> None:
         super().__init__(reason)
@@ -244,7 +244,7 @@ class LobbyState:
         key = name_key(name)
         player = next((p for p in self._away.values() if name_key(p.name) == key), None)
         if player is None:
-            raise JoinRejected("game_in_progress", name)
+            raise Rejected("game_in_progress", name)
         del self._away[player.id]
         player.input_state = {"direction": "none", "buttons": {"a": False, "b": False}}
         player.last_ping_at = time.time()
@@ -254,23 +254,23 @@ class LobbyState:
         return player
 
     def _resolve_name_locked(self, name: str, known: bool) -> str:
-        """El nombre con el que entra, o JoinRejected si no puede."""
+        """El nombre con el que entra, o Rejected si no puede."""
         name = clean_name(name)
         registered = self.registry.find(name) if name else None
         if known:
             if registered is None:
-                raise JoinRejected("unknown_player", name)
+                raise Rejected("unknown_player", name)
             if any(name_key(p.name) == name_key(registered) for p in self._players.values()):
-                raise JoinRejected("already_connected", registered)
+                raise Rejected("already_connected", registered)
             return registered
         if registered is not None:
-            raise JoinRejected("name_taken", registered)
+            raise Rejected("name_taken", registered)
         if self._roster_locked:
-            raise JoinRejected("game_in_progress", name)
+            raise Rejected("game_in_progress", name)
         return name or self.registry.suggest_name()
 
     def add_player(self, name: str = "", known: bool = False) -> Player:
-        """Entra un jugador nuevo o uno conocido (known). Lanza JoinRejected si no puede."""
+        """Entra un jugador nuevo o uno conocido (known). Lanza Rejected si no puede."""
         with self._lock:
             name = self._resolve_name_locked(name, known)
             if self._roster_locked:
@@ -300,6 +300,53 @@ class LobbyState:
             except Exception:
                 pass
         return player
+
+    def rename_player(self, player_id: str, name: str) -> Player:
+        """Cada jugador cambia su propio nombre. Lanza Rejected si no puede."""
+        with self._lock:
+            name = clean_name(name)
+            player = self._players.get(player_id)
+            if player is None:
+                raise Rejected("unknown_player", name)
+            if self._roster_locked:
+                raise Rejected("game_in_progress", player.name)
+            if not name:
+                raise Rejected("empty_name", name)
+            registered = self.registry.find(name)
+            # Corregir una tilde o una mayúscula del propio nombre sí vale.
+            if registered is not None and name_key(registered) != name_key(player.name):
+                raise Rejected("name_taken", registered)
+            self.registry.rename(player.name, name)
+            player.name = name
+            return player
+
+    def delete_known_player(self, player_id: str, name: str) -> str:
+        """El Capitán borra a un jugador guardado que no esté conectado."""
+        with self._lock:
+            player = self._players.get(player_id)
+            if player is None or not player.is_capitan:
+                raise Rejected("forbidden", name)
+            if self._roster_locked:
+                raise Rejected("game_in_progress", name)
+            registered = self.registry.find(name)
+            if registered is None:
+                raise Rejected("unknown_player", clean_name(name))
+            if any(name_key(p.name) == name_key(registered) for p in self._players.values()):
+                raise Rejected("already_connected", registered)
+            self.registry.forget(registered)
+            return registered
+
+    def delete_self(self, player_id: str) -> str:
+        """El jugador se borra de los guardados y sale de la partida."""
+        with self._lock:
+            player = self._players.get(player_id)
+            if player is None:
+                raise Rejected("unknown_player", "")
+            if self._roster_locked:
+                raise Rejected("game_in_progress", player.name)
+            self.registry.forget(player.name)
+        self.remove_player(player_id)
+        return player.name
 
     def known_players(self) -> list[dict]:
         """Jugadores guardados, del más reciente al más antiguo, y si están conectados."""
