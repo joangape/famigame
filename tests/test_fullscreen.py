@@ -139,3 +139,33 @@ def test_background_thread_fullscreen_toggle_integration():
         assert len(custom_events) == 1
     finally:
         pygame.quit()
+
+
+@pytest.mark.parametrize(
+    "model, expected",
+    [("Raspberry Pi 3 Model B Plus Rev 1.3\x00", True), ("Otra placa\x00", False), (None, False)],
+)
+def test_raspberry_pi_detection(tmp_path, model, expected):
+    import main
+
+    model_file = tmp_path / "model"
+    if model is not None:
+        model_file.write_text(model)
+    assert main.is_raspberry_pi(model_file) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", [True, False])
+async def test_joined_says_whether_fullscreen_is_available(available):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from src.server import create_app
+
+    state = LobbyState()
+    state.fullscreen_available = available
+    async with TestClient(TestServer(create_app(state))) as client:
+        ws = await client.ws_connect("/ws")
+        await ws.send_json({"type": "join", "name": "Ana"})
+        joined = await ws.receive_json(timeout=5)
+        assert joined["type"] == "joined"
+        assert joined["fullscreen_available"] is available

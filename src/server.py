@@ -328,7 +328,11 @@ def create_app(state: LobbyState, web_dir: Path | None = None) -> web.Applicatio
                             watchers.discard(ws)
                             save_registry()
                         await ws.send_json(
-                            {"type": "joined", "player": current_player.to_dict()}
+                            {
+                                "type": "joined",
+                                "player": current_player.to_dict(),
+                                "fullscreen_available": state.fullscreen_available,
+                            }
                         )
                         await broadcast_roles()
                         await send_known_players(list(watchers))

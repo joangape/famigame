@@ -81,6 +81,8 @@ class LobbyState:
         self._input_listener: Callable[[Player, str, str | None, str | None], None] | None = None
         self._event_listener: Callable[[str, Player], None] | None = None
         self._fullscreen_listener: Callable[[], None] | None = None
+        # Si el mando del Capitán ofrece el botón «Pantalla».
+        self.fullscreen_available = True
         self._haptic_listener: Callable[[str, list[int]], None] | None = None
         self._pause_listener: Callable[[], bool | None] | None = None
         self._roster_locked = False

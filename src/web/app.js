@@ -68,6 +68,7 @@
   let suggestedName = "";
   let shownPlayers = "";
   let isCapitan = false;
+  let fullscreenAvailable = true; // en la Raspberry Pi, no
   let playerChoiceTouched = false;
   let toastTimer = null;
 
@@ -280,7 +281,7 @@
     setCapitan(isCap);
     setElementVisible(ctrlCapitanBadge, isCap);
     setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
-    setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
+    setElementVisible(ctrlRoleFullscreenBtn, isCap && fullscreenAvailable, "inline-flex");
     if (ctrlRoleBanner) {
       setElementVisible(ctrlRoleBanner, true, "flex");
       ctrlRoleBanner.classList.toggle("is-capitan", isCap);
@@ -797,6 +798,7 @@
         pendingJoin = null;
         showStatus("");
         rememberName(data.player.name);
+        fullscreenAvailable = data.fullscreen_available !== false;
         renderPlayerJoined(data.player);
       } else if (data.type === "join_rejected") {
         const takenSuggestion = data.reason === "name_taken" && pendingJoin && pendingJoin.isSuggestion;
@@ -837,7 +839,7 @@
         setCapitan(isCap);
         setElementVisible(ctrlCapitanBadge, isCap);
         setElementVisible(ctrlPauseBtn, isCap, "inline-flex");
-        setElementVisible(ctrlRoleFullscreenBtn, isCap, "inline-flex");
+        setElementVisible(ctrlRoleFullscreenBtn, isCap && fullscreenAvailable, "inline-flex");
         if (ctrlRoleBanner) {
           setElementVisible(ctrlRoleBanner, true, "flex");
           ctrlRoleBanner.classList.toggle("is-capitan", isCap);

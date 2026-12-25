@@ -45,6 +45,13 @@ def find_free_port(host: str) -> int:
         return sock.getsockname()[1]
 
 
+def is_raspberry_pi(model_file: Path = Path("/proc/device-tree/model")) -> bool:
+    try:
+        return "Raspberry Pi" in model_file.read_text(errors="ignore")
+    except OSError:
+        return False
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Famigame - Lobby Host")
     parser.add_argument("--port", type=int, default=8080, help="HTTP/WS server port")
@@ -109,6 +116,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     state = LobbyState(PlayerRegistry(args.players_file))
+    # En la Pi el juego ocupa siempre toda la pantalla: no hay ventana a la que cambiar.
+    state.fullscreen_available = not is_raspberry_pi()
 
     actual_port = args.port
     try:
